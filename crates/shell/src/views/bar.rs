@@ -44,6 +44,10 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
+    fn text_y(&mut self, s: &str, size: f32, weight: u16, col: Color, dy: f32) {
+        let w = self.sh.measure(s, size, weight, None).0.ceil() + 1.0;
+        self.add(w, |ui, r| ui.text(s, rect(r.x, r.y + dy, r.w, r.h), size, weight, col));
+    }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
     fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
@@ -285,9 +289,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    f.text_y(sky_glyph(w.sky, w.day), 14.0, 400, c.text, -1.0);
                     f.gap(5.0);
-                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
+                    f.text_y(&degrees(st, w.temp), 13.0, 600, c.text, 0.0);
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
