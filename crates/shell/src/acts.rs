@@ -49,6 +49,9 @@ impl App {
             // It must not take the keyboard from whatever the screenshot is for.
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
+                if matches!(w, What::Quick(Quick::Bluetooth)) {
+                    self.st.bt_pick = None;
+                }
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
             }
@@ -281,8 +284,15 @@ impl App {
             Act::RefreshWifi => self.after(Tick::Rescan, 0),
             Act::Bluetooth(on) => {
                 self.st.net.bluetooth = Some(on);
+                if !on {
+                    self.st.bt_pick = None;
+                }
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
+            }
+            Act::BluetoothPick(name) => {
+                self.st.bt_pick = if self.st.bt_pick.as_deref() == Some(name.as_str()) { None } else { Some(name) };
+                self.dirty |= topic::VIEW;
             }
             Act::BluetoothToggle(i) => {
                 if let Some(d) = self.st.net.devices.get(i) {
