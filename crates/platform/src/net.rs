@@ -362,7 +362,7 @@ fn bt_container(name: &str) -> Option<String> {
         let Ok(all) = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&sel, &props).and_then(|op| op.join()) else { continue };
         for d in all {
             let Ok(dev_name) = d.Name() else { continue };
-            if dev_name.to_string() != name {
+            if dev_name != name {
                 continue;
             }
             if let Some(g) = d.Properties().ok().and_then(|p| p.Lookup(CONTAINER).ok()).and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok()) {
