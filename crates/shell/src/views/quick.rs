@@ -310,7 +310,8 @@ fn bluetooth(ui: &mut Ui, mut a: Rect) {
     } else if st.net.devices.is_empty() {
         ui.empty(a, g::BLUETOOTH, tr("No paired devices"), "");
     } else {
-        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0));
+        let pick = st.bt_pick.as_deref().is_some_and(|n| st.net.devices.iter().any(|d| d.name == n)) as u8 as f32 * 44.0;
+        ui.out.body = Some((a, st.net.devices.len() as f32 * 48.0 + pick));
     }
 }
 
@@ -411,9 +412,15 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for (i, d) in st.net.devices.iter().enumerate() {
-                let r = a.cut_top(48.0).inset(0.0, 2.0);
-                ui.spot(r, &d.name, 12.0, Act::BluetoothToggle(i)).role = Role::Radio(d.connected);
-                let mut r = r.inset(12.0, 0.0);
+                let open = st.bt_pick.as_deref() == Some(d.name.as_str());
+                let box_r = a.cut_top(if open { 92.0 } else { 48.0 }).inset(0.0, 2.0);
+                if open {
+                    ui.p.fill(box_r, 12.0, c.card);
+                }
+                let mut block = box_r;
+                let row = block.cut_top(44.0);
+                ui.spot(row, &d.name, 12.0, Act::BluetoothPick(d.name.clone())).role = Role::Toggle(open);
+                let mut r = row.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
@@ -421,6 +428,13 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
                 ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                if open {
+                    let mut bar = block.inset(12.0, 6.0);
+                    let disconnect = if smooth_core::i18n::language_code() == "vi" { "Ngắt kết nối" } else { "Disconnect" };
+                    let label = if d.connected { disconnect } else { tr("Connect") };
+                    let w = (ui.p.measure(label, 13.0, 600) + 28.0).max(96.0);
+                    ui.button(bar.cut_right(w), None, label, if d.connected { Kind::Normal } else { Kind::Primary }, Act::BluetoothToggle(i));
+                }
             }
         }
         Quick::Sound => {
