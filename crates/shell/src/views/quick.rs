@@ -410,8 +410,10 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Bluetooth => {
-            for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
+            for (i, d) in st.net.devices.iter().enumerate() {
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                ui.spot(r, &d.name, 12.0, Act::BluetoothToggle(i)).role = Role::Radio(d.connected);
+                let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
