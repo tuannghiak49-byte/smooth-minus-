@@ -59,7 +59,7 @@ impl IDropTarget_Impl for Target_Impl {
                 let _ = h.DragEnter(hwnd(self.win), d, &POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
-        if self.good.get() {
+        if !crate::take::OURS.load(Relaxed) {
             push(Ev::Drag(self.win, Some((pt.x, pt.y))));
         }
         Ok(())
@@ -71,7 +71,7 @@ impl IDropTarget_Impl for Target_Impl {
                 let _ = h.DragOver(&POINT { x: pt.x, y: pt.y }, self.effect());
             }
         }
-        if self.good.get() {
+        if !crate::take::OURS.load(Relaxed) {
             push(Ev::Drag(self.win, Some((pt.x, pt.y))));
         }
         Ok(())
@@ -82,7 +82,7 @@ impl IDropTarget_Impl for Target_Impl {
                 let _ = h.DragLeave();
             }
         }
-        if self.good.get() {
+        if !crate::take::OURS.load(Relaxed) {
             push(Ev::Drag(self.win, None));
         }
         Ok(())
