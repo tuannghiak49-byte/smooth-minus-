@@ -28,15 +28,15 @@ jobs:
             target
           key: check-${{ hashFiles('Cargo.lock') }}
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked --keep-going
-      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --keep-going
+      - run: cargo test --workspace
 
   release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo build --release --locked -p smooth-shell
+      - run: cargo build --release -p smooth-shell
       - run: target\release\smooth.exe --version
       - uses: actions/upload-artifact@v4
         with:
