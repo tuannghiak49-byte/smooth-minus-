@@ -226,6 +226,14 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
+            let vi = smooth_core::i18n::language_code() == "vi";
+            let (name, sub) = if vi { ("Đổ bóng", "Độ đậm của bóng dưới thanh và bảng") } else { ("Shadow", "How strong the drop shadow is") };
+            if let Some(q) = l.row(name, sub, 230.0) {
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 166.0, 30.0);
+                l.ui.slider(r, cfg.look.shadow, None, name, Slide::Shadow);
+                let color = l.ui.c.text;
+                l.ui.right(&smooth_core::i18n::percent((cfg.look.shadow * 100.0).round() as u32), rect(q.right() - 48.0, q.y, 48.0, q.h), 12.5, 400, color);
+            }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
             l.section(tr("Motion"));
