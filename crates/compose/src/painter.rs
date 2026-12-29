@@ -47,6 +47,8 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
+    /// Vertical optical centring offsets (in DIPs), by size and weight.
+    shifts: RefCell<HashMap<(u32, u16), f32>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
@@ -65,6 +67,7 @@ impl Shared {
                 dwrite,
                 tabular,
                 widths: Default::default(),
+                shifts: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
@@ -79,6 +82,7 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+        self.shifts.borrow_mut().clear();
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -90,6 +94,7 @@ impl Shared {
             *self.locale.borrow_mut() = tag.into();
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
+            self.shifts.borrow_mut().clear();
         }
     }
     pub fn has_family(&self, name: &str) -> bool {
@@ -154,6 +159,44 @@ impl Shared {
             w.insert(key, out);
         }
         out
+    }
+    /// Shift (in DIPs) that moves a single line from DirectWrite's line-box centre to its cap-height centre.
+    fn optical_shift(&self, size: f32, weight: u16) -> f32 {
+        let key = ((size * 100.0) as u32, weight);
+        if let Some(&dy) = self.shifts.borrow().get(&key) {
+            return dy;
+        }
+        let name = if size >= 18.0 { self.family.borrow().1.clone() } else { self.family.borrow().0.clone() };
+        let dy = match self.font_metrics(&name, weight) {
+            Some(m) if m.designUnitsPerEm > 0 && m.capHeight > 0 => {
+                let diff = m.ascent as f32 - m.descent as f32 - m.lineGap as f32 - m.capHeight as f32;
+                -size * diff / (2.0 * m.designUnitsPerEm as f32)
+            }
+            _ => 0.0,
+        };
+        let mut s = self.shifts.borrow_mut();
+        if s.len() > 256 {
+            s.clear();
+        }
+        s.insert(key, dy);
+        dy
+    }
+    fn font_metrics(&self, name: &HSTRING, weight: u16) -> Option<DWRITE_FONT_METRICS> {
+        unsafe {
+            let mut c = None;
+            let (mut i, mut ok) = (0, BOOL(0));
+            self.dwrite.GetSystemFontCollection(&mut c, false).ok()?;
+            let col = c?;
+            col.FindFamilyName(name, &mut i, &mut ok).ok()?;
+            if !ok.as_bool() {
+                return None;
+            }
+            let ff = col.GetFontFamily(i).ok()?;
+            let font = ff.GetFirstMatchingFont(DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL).ok()?;
+            let mut fm = DWRITE_FONT_METRICS::default();
+            font.GetMetrics(&mut fm);
+            Some(fm)
+        }
     }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
@@ -367,7 +410,8 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            let dy = if t.wrap { 0.0 } else { sh.optical_shift(t.size, t.weight) };
+            self.dc.DrawTextLayout(v2(a.x, a.y + dy), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
