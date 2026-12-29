@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.6.1 (2026-12-28 — Unofficial Fork by @tuannghiak49-byte)
+
+*Modified fork based on [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0, released under GPL-3.0-only.*
+
+### New & Improved (Fork)
+
+- **Self-hosted updates:** Redirected built-in update checks (`crates/core/src/release.rs`) to `tuannghiak49-byte/smooth-minus-` so future releases can update directly inside *Settings → About*.
+- **Adjustable drop shadow (0% – 100%):** Added a **Shadow** slider under *Settings → Appearance* (`config.rs`, `overlay.rs`, `state.rs`, `input.rs`, `settings.rs`) to control shadow intensity in real time and save it to `config.toml`.
+- **Status bar alignment:** Unified clock and battery font size (`13.0`) and adjusted weather icon vertical offset (`bar.rs`) so weather, date and time line up cleanly.
+- **Drag-and-drop hover raise:** Holding a dragged file over an open app icon on the bar for 400 ms brings that app window forward, or opens its window preview if multiple windows are open (`drop.rs`, `app.rs`, `input.rs`).
+- **Quick Bluetooth connect/disconnect:** Clicking a paired Bluetooth device in *Quick settings → Bluetooth* expands a card with a direct **Connect / Disconnect** button for Bluetooth audio devices (`net.rs`, `state.rs`, `acts.rs`, `quick.rs`).
+
 ## 0.6.0
 
 ### New
