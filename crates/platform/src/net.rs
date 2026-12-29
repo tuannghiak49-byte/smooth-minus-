@@ -1,7 +1,7 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::Post;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Devices::Bluetooth::*;
@@ -13,6 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::*;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Wifi {
@@ -25,11 +26,22 @@ pub struct Wifi {
     /// What Windows calls it; not always the name of the network.
     pub profile: String,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DeviceKind {
+    Headphones,
+    Speaker,
+    Mouse,
+    Keyboard,
+    Gamepad,
+    #[default]
+    Other,
+}
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
     pub name: String,
     pub connected: bool,
     pub battery: Option<u8>,
+    pub kind: DeviceKind,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Net {
@@ -288,47 +300,188 @@ fn profile_for(ssid: &str, password: &str, auth: DOT11_AUTH_ALGORITHM, cipher: D
     Some(format!("<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>{s}</name><SSIDConfig><SSID><name>{s}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>{mode}</connectionMode><MSM><security><authEncryption><authentication>{auth_name}</authentication><encryption>{enc_name}</encryption><useOneX>false</useOneX></authEncryption>{key}</security></MSM></WLANProfile>"))
 }
 
+const CLASS_MOUSE: GUID = GUID::from_u128(0x4d36e96f_e325_11ce_bfc1_08002be10318);
+const CLASS_KEYBOARD: GUID = GUID::from_u128(0x4d36e96b_e325_11ce_bfc1_08002be10318);
+const CLASS_AUDIO_ENDPOINT: GUID = GUID::from_u128(0xc166523c_fe0c_4a94_a586_f1a80cfbbf3e);
+const CLASS_MEDIA: GUID = GUID::from_u128(0x4d36e96c_e325_11ce_bfc1_08002be10318);
+const CLASS_XBOX: GUID = GUID::from_u128(0xd61ca365_5af4_4486_998b_9db4734c6ca3);
+const CLASS_XUSB: GUID = GUID::from_u128(0x05f5cfe2_4733_4950_a6bb_07aad01a3a84);
+
+fn class_kind(g: GUID) -> DeviceKind {
+    match g {
+        CLASS_XBOX | CLASS_XUSB => DeviceKind::Gamepad,
+        CLASS_MOUSE => DeviceKind::Mouse,
+        CLASS_KEYBOARD => DeviceKind::Keyboard,
+        CLASS_AUDIO_ENDPOINT | CLASS_MEDIA => DeviceKind::Headphones,
+        _ => DeviceKind::Other,
+    }
+}
+
+fn kind_rank(k: DeviceKind) -> u8 {
+    match k {
+        DeviceKind::Other => 0,
+        DeviceKind::Headphones | DeviceKind::Speaker => 1,
+        DeviceKind::Keyboard => 2,
+        DeviceKind::Mouse => 3,
+        DeviceKind::Gamepad => 4,
+    }
+}
+
+fn classify_name(name: &str) -> DeviceKind {
+    const GAMEPADS: &[&str] = &["xbox", "controller", "gamepad", "dualsense", "dualshock", "joy-con", "joycon", "8bitdo", "flydigi", "vader", "gamesir", "tay cầm", "tay cam", "stadia"];
+    const MICE: &[&str] = &["mouse", "chuột", "chuot", "trackball", "trackpad", "mx master", "mx anywhere", "mx vertical", "mx ergo", "superlight", "deathadder", "basilisk", "orochi"];
+    const MICE_MORE: &[&str] = &["g304", "g305", "g502", "g604", "g703", "g903", "aerox", "rival", "model o", "model d", "lamzu", "pulsar", "viper"];
+    const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "keychron", "k380", "k580", "k780", "mx keys", "mx mechanical", "aula", "akko", "nuphy", "lofree", "rk61", "rk84", "hhkb"];
+    const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "homepod", "boombox", "soundlink", "jbl flip", "jbl charge", "jbl clip", "jbl go", "jbl pulse", "jbl xtreme", "marshall", "harman"];
+    const SPEAKERS_MORE: &[&str] = &["kilburn", "emberton", "acton", "stanmore", "woburn", "megaboom", "wonderboom", "srs-xb", "srs-xg"];
+    const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "wh-1000", "wf-1000", "wh-ch", "wf-c", "quietcomfort", "qc35", "qc45"];
+    const HEADPHONES_MORE: &[&str] = &["momentum", "beats", "freebuds", "enco", "barracuda", "blackshark", "arctis", "cloud ", "ath-m", "space one", "liberty", "life q", "xm4", "xm5", "hands-free"];
+    let s = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
+    if has(GAMEPADS) {
+        DeviceKind::Gamepad
+    } else if has(MICE) || has(MICE_MORE) {
+        DeviceKind::Mouse
+    } else if has(KEYBOARDS) {
+        DeviceKind::Keyboard
+    } else if has(SPEAKERS) || has(SPEAKERS_MORE) {
+        DeviceKind::Speaker
+    } else if has(HEADPHONES) || has(HEADPHONES_MORE) {
+        DeviceKind::Headphones
+    } else {
+        DeviceKind::Other
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct XInputBattery {
+    kind: u8,
+    level: u8,
+}
+
+fn xinput_fn(name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    static DLL: OnceLock<Option<isize>> = OnceLock::new();
+    let h = (*DLL.get_or_init(|| unsafe { LoadLibraryExW(w!("xinput1_4.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok().map(|h| h.0 as isize) }))?;
+    unsafe { GetProcAddress(HMODULE(h as _), name) }
+}
+
+/// Wireless XInput gamepads (e.g. Xbox Wireless Adapter or Bluetooth Xbox controllers) and their battery percentage.
+fn xinput_gamepads() -> Vec<(u32, u8)> {
+    let Some(f) = xinput_fn(s!("XInputGetBatteryInformation")) else { return vec![] };
+    let f: unsafe extern "system" fn(u32, u8, *mut XInputBattery) -> u32 = unsafe { std::mem::transmute(f) };
+    let mut out = vec![];
+    for idx in 0..4u32 {
+        let mut info = XInputBattery::default();
+        // devType 0 = gamepad; kind 2 = alkaline, 3 = NiMH (battery-powered wireless).
+        if unsafe { f(idx, 0, &mut info) } == 0 && matches!(info.kind, 2 | 3) {
+            let pct = match info.level {
+                0 => 5,
+                1 => 25,
+                2 => 65,
+                _ => 100,
+            };
+            out.push((idx, pct));
+        }
+    }
+    out
+}
+
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const AEP_CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const PNP_CONTAINER: &HSTRING = h!("System.Devices.ContainerId");
+    const CLASS_GUID: &HSTRING = h!("System.Devices.ClassGuid");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+    let ask = |selector: Result<HSTRING>| -> Result<Vec<(Bluetooth, Option<GUID>)>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let p = d.Properties().ok()?;
+                let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                let cid = p.Lookup(AEP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                let name = d.Name().ok()?.to_string();
+                let kind = classify_name(&name);
+                Some((Bluetooth { name, connected: on, battery: None, kind }, cid))
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for d in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|o| o.name == d.name) {
-            Some(o) => o.connected |= d.connected,
-            None => out.push(d),
-        }
-    }
-    // Battery levels hang on a driver-level device with a similar name.
-    if out.iter().any(|d| d.connected) {
-        let levels = || -> Result<Vec<(String, u8)>> {
-            let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone()].into();
-            let all = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), &props, DeviceInformationKind::Device)?.join()?;
-            Ok(all
-                .into_iter()
-                .filter_map(|d| {
-                    let v = d.Properties().ok()?.Lookup(BATTERY).ok()?.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok()?;
-                    Some((d.Name().ok()?.to_string(), v))
-                })
-                .collect())
-        };
-        for (name, v) in levels().unwrap_or_default() {
-            if let Some(d) = out.iter_mut().find(|d| d.connected && name.starts_with(&d.name)) {
-                d.battery = Some(v.min(100));
+    for (d, cid) in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
+        match out.iter_mut().find(|(o, _)| o.name == d.name) {
+            Some((o, c)) => {
+                o.connected |= d.connected;
+                if c.is_none() {
+                    *c = cid;
+                }
             }
+            None => out.push((d, cid)),
         }
     }
-    out.retain(|d| !d.name.is_empty());
+    // Battery levels and PnP device classes hang on child driver nodes sharing the same ContainerId.
+    if out.iter().any(|(d, _)| d.connected) {
+        let scan = |filter: &HSTRING, by_name: bool| {
+            let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone(), PNP_CONTAINER.clone(), CLASS_GUID.clone()].into();
+            let op = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(filter, &props, DeviceInformationKind::Device);
+            let Ok(all) = op.and_then(|o| o.join()) else { return };
+            for node in all {
+                let Ok(p) = node.Properties() else { continue };
+                let cid = p.Lookup(PNP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                let bat = p.Lookup(BATTERY).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok());
+                let cls = p.Lookup(CLASS_GUID).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                if bat.is_none() && cls.is_none() {
+                    continue;
+                }
+                let node_name = node.Name().ok().map(|s| s.to_string()).unwrap_or_default();
+                let pos = cid
+                    .and_then(|g| out.iter().position(|(d, c)| d.connected && *c == Some(g)))
+                    .or_else(|| by_name.then(|| out.iter().position(|(d, _)| d.connected && !d.name.is_empty() && node_name.starts_with(&d.name))).flatten());
+                if let Some(idx) = pos {
+                    let d = &mut out[idx].0;
+                    if let Some(v) = bat {
+                        let v = v.min(100);
+                        d.battery = Some(match d.battery {
+                            Some(prev) if prev > 0 && v > 0 => prev.min(v),
+                            Some(prev) if prev > 0 => prev,
+                            _ => v,
+                        });
+                    }
+                    if let Some(cls) = cls.filter(|_| classify_name(&d.name) == DeviceKind::Other) {
+                        let hint = class_kind(cls);
+                        if kind_rank(hint) > kind_rank(d.kind) {
+                            d.kind = hint;
+                        }
+                    }
+                }
+            }
+        };
+        scan(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), true);
+        scan(h!("System.Devices.DeviceInstanceId:~<\"HID\""), false);
+    }
+    let mut devices: Vec<Bluetooth> = out.into_iter().map(|(d, _)| d).filter(|d| !d.name.is_empty()).collect();
+    devices.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
+    devices
+}
+
+fn collect_devices(bt_on: bool) -> Vec<Bluetooth> {
+    let mut out = if bt_on { paired() } else { vec![] };
+    let pads = xinput_gamepads();
+    let multi = pads.len() > 1;
+    let mut filled = 0usize;
+    for (idx, pct) in pads {
+        let mut bt_pads = out.iter_mut().filter(|d| d.connected && d.kind == DeviceKind::Gamepad);
+        if let Some(d) = bt_pads.nth(filled) {
+            filled += 1;
+            if d.battery.is_none() {
+                d.battery = Some(pct);
+            }
+        } else {
+            let name = if multi { format!("Xbox Controller {}", idx + 1) } else { "Xbox Controller".into() };
+            out.push(Bluetooth { name, connected: true, battery: Some(pct), kind: DeviceKind::Gamepad });
+        }
+    }
     out.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     out
 }
@@ -497,6 +650,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 _ => {}
             }
             status(&mut net);
+            let prev_bt = net.bluetooth;
             let on = |k| radio(k).map(|r| r.State().is_ok_and(|s| s == RadioState::On));
             (net.wifi, net.bluetooth) = (on(RadioKind::WiFi), on(RadioKind::Bluetooth));
             if net.wifi != Some(true) {
@@ -511,7 +665,13 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
             }
             net.scanning = pending.is_some();
             if devices {
-                net.devices = if net.bluetooth == Some(true) { paired() } else { vec![] };
+                net.devices = collect_devices(net.bluetooth == Some(true));
+            } else if prev_bt != net.bluetooth {
+                if net.bluetooth == Some(true) {
+                    later(&own, 800, Cmd::Devices);
+                } else {
+                    net.devices = collect_devices(false);
+                }
             }
             if last.as_ref() != Some(&net) {
                 last = Some(net.clone());
@@ -603,5 +763,16 @@ mod tests {
         for auth in [DOT11_AUTH_ALGO_RSNA_PSK, DOT11_AUTH_ALGO_WPA_PSK, DOT11_AUTH_ALGO_WPA3_SAE] {
             assert!(profile_for("home", "", auth, DOT11_CIPHER_ALGO_CCMP).is_none());
         }
+    }
+    #[test]
+    fn classifies_wireless_peripherals() {
+        assert_eq!(classify_name("WH-1000XM5"), DeviceKind::Headphones);
+        assert_eq!(classify_name("AirPods Pro"), DeviceKind::Headphones);
+        assert_eq!(classify_name("JBL Flip 6"), DeviceKind::Speaker);
+        assert_eq!(classify_name("MX Master 3S"), DeviceKind::Mouse);
+        assert_eq!(classify_name("Keychron K2"), DeviceKind::Keyboard);
+        assert_eq!(classify_name("Xbox Wireless Controller"), DeviceKind::Gamepad);
+        assert_eq!(classify_name("DualSense Wireless Controller"), DeviceKind::Gamepad);
+        assert_eq!(classify_name("Unknown Gadget"), DeviceKind::Other);
     }
 }
