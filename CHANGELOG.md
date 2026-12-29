@@ -3,6 +3,32 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 1.0.1 (2026-12-29 — Unofficial Fork by @tuannghiak49-byte)
+
+### New & Improved (Fork)
+
+- **Wireless peripheral battery island (`Device battery`):** Added an independent bar island under *Settings → Bar → Islands* showing connected wireless peripherals (headphones, speakers, mice, keyboards, gamepads) with live battery percentages and low-battery warning colours. Automatically hides when no wireless device is connected and updates in real time via Windows `DeviceWatcher`.
+- **Peripheral battery popover:** Clicking the island opens a detail panel listing all connected wireless devices with hardware-detected category icons (BLE Appearance, Bluetooth Class of Device, PnP class fallback), names, status, battery percentage, progress bars, and quick Refresh / Bluetooth Settings buttons. Also reads wireless XInput (Xbox) controller batteries.
+- **Mod attribution in *Settings → About*:** Added a **Mod & credits** section crediting **Smooth 0.6.0 by fursonek** and the custom fork by **tuannghiak49-byte** with direct links to both repositories.
+- **Full 16-language UI support for fork features:** Localized the **Mod & credits** section, **Device battery** island/popover, and **Shadow** slider across all 16 languages supported by Smooth.
+
+## 0.6.3 (2026-12-29 — Unofficial Fork by @tuannghiak49-byte)
+
+### Improved & Fixed (Fork)
+
+- **Pixel-exact baseline & icon alignment:** Locked all status bar and sub-island text to a shared baseline while disabling vertical pixel snapping (`NO_SNAP`) for system icon glyphs, eliminating 1 px vertical drift across resolutions and DPI scaling.
+- **Accurate startup detection (`install.rs`):** *Start with Windows* now verifies that the Registry `Run` entry points to the currently running `smooth.exe`, preventing false positives when migrating from upstream builds.
+- **One-click installer (`CaiDatSmooth.bat`):** Added an interactive batch helper to install/update over upstream builds, register fast startup via Task Scheduler (avoiding the 10–15 s Windows startup delay), restore the Windows taskbar, or uninstall cleanly.
+
+## 0.6.2 (2026-12-28 — Unofficial Fork by @tuannghiak49-byte)
+
+### Improved (Fork)
+
+- **Optical vertical centring:** Replaced fixed font-size/offset workarounds with automatic DirectWrite font-metrics vertical centring across all screens and DPIs, plus uniform sub-island icon sizing and padding.
+- **Bluetooth toggle feedback:** Displays immediate **Connecting… / Disconnecting…** states and adds a 5.5 s device refresh check for slower audio peripherals.
+- **Drag-and-drop polish:** Highlights and magnifies hovered taskbar app icons while dragging files, hops the icon on activation, and launches pinned tray-hidden apps (such as Zalo) when hovering for 400 ms.
+- **Consistent drop shadow:** Applied the **Shadow** slider strength to floating Stash drag cards and flying screenshot previews.
+
 ## 0.6.1 (2026-12-28 — Unofficial Fork by @tuannghiak49-byte)
 
 *Modified fork based on [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0, released under GPL-3.0-only.*
