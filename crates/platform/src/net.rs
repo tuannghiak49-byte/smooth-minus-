@@ -1,5 +1,6 @@
 //! Connection, Wi-Fi networks, Bluetooth.
 use crate::Post;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -7,6 +8,7 @@ use windows::core::*;
 use windows::Devices::Bluetooth::*;
 use windows::Devices::Enumeration::*;
 use windows::Devices::Radios::*;
+use windows::Foundation::TypedEventHandler;
 use windows::Networking::Connectivity::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
 use windows::Win32::Foundation::*;
@@ -355,27 +357,48 @@ fn bt_cod_kind(major: u16, minor: u16) -> DeviceKind {
     }
 }
 
-fn classify_name(name: &str) -> DeviceKind {
-    const GAMEPADS: &[&str] = &["xbox", "controller", "gamepad", "dualsense", "dualshock", "joy-con", "joycon", "8bitdo", "flydigi", "vader", "gamesir", "tay cầm", "tay cam", "stadia"];
-    const MICE: &[&str] = &["mouse", "chuột", "chuot", "trackball", "trackpad", "mx master", "mx anywhere", "mx vertical", "mx ergo", "superlight", "deathadder", "basilisk", "orochi"];
-    const MICE_MORE: &[&str] = &["g304", "g305", "g502", "g604", "g703", "g903", "aerox", "rival", "model o", "model d", "lamzu", "pulsar", "viper"];
-    const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "keychron", "k380", "k580", "k780", "mx keys", "mx mechanical", "aula", "akko", "nuphy", "lofree", "rk61", "rk84", "hhkb"];
-    const KEYBOARDS_MORE: &[&str] = &["leobog", "monsgeek", "epomaker", "cidoo", "xinmeng", "feker", "rainy75", "wobkey", "ajazz", "fl-esports", "leopold", "filco", "varmilo", "ducky", "realforce"];
-    const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "homepod", "boombox", "soundlink", "jbl flip", "jbl charge", "jbl clip", "jbl go", "jbl pulse", "jbl xtreme", "marshall", "harman"];
-    const SPEAKERS_MORE: &[&str] = &["kilburn", "emberton", "acton", "stanmore", "woburn", "megaboom", "wonderboom", "srs-xb", "srs-xg"];
-    const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "wh-1000", "wf-1000", "wh-ch", "wf-c", "quietcomfort", "qc35", "qc45"];
-    const HEADPHONES_MORE: &[&str] = &["momentum", "beats", "freebuds", "enco", "barracuda", "blackshark", "arctis", "cloud ", "ath-m", "space one", "liberty", "life q", "xm4", "xm5", "hands-free"];
+/// Unambiguous device-type words in a name (works regardless of brand).
+fn classify_generic(name: &str) -> DeviceKind {
+    const GAMEPADS: &[&str] = &["controller", "gamepad", "dualsense", "dualshock", "joy-con", "joycon", "tay cầm", "tay cam"];
+    const MICE: &[&str] = &["mouse", "chuột", "chuot", "trackball", "trackpad"];
+    const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "numpad"];
+    const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "homepod", "boombox", "soundlink"];
+    const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "hands-free"];
     let s = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
     if has(GAMEPADS) {
         DeviceKind::Gamepad
-    } else if has(MICE) || has(MICE_MORE) {
+    } else if has(MICE) {
         DeviceKind::Mouse
-    } else if has(KEYBOARDS) || has(KEYBOARDS_MORE) {
+    } else if has(KEYBOARDS) {
         DeviceKind::Keyboard
-    } else if has(SPEAKERS) || has(SPEAKERS_MORE) {
+    } else if has(SPEAKERS) {
         DeviceKind::Speaker
-    } else if has(HEADPHONES) || has(HEADPHONES_MORE) {
+    } else if has(HEADPHONES) {
+        DeviceKind::Headphones
+    } else {
+        DeviceKind::Other
+    }
+}
+
+/// Last-resort model/brand hints when neither Bluetooth hardware metadata nor PnP drivers identify the device.
+fn classify_model(name: &str) -> DeviceKind {
+    const GAMEPADS: &[&str] = &["xbox", "8bitdo", "flydigi", "vader", "gamesir", "stadia"];
+    const MICE: &[&str] = &["mx master", "mx anywhere", "mx vertical", "mx ergo", "superlight", "deathadder", "basilisk", "orochi", "g304", "g305", "g502", "g604", "g703", "g903", "aerox"];
+    const KEYBOARDS: &[&str] = &["k380", "k580", "k780", "mx keys", "mx mechanical", "nuphy", "lofree", "rk61", "rk84", "hhkb", "leobog", "monsgeek", "cidoo", "rainy75", "leopold", "filco"];
+    const SPEAKERS: &[&str] = &["jbl flip", "jbl charge", "jbl clip", "jbl go", "jbl pulse", "jbl xtreme", "marshall", "harman", "kilburn", "emberton", "acton", "stanmore", "woburn", "megaboom"];
+    const HEADPHONES: &[&str] = &["wh-1000", "wf-1000", "wh-ch", "wf-c", "quietcomfort", "qc35", "qc45", "momentum", "beats", "freebuds", "enco", "arctis", "ath-m", "space one", "xm4", "xm5"];
+    let s = name.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
+    if has(GAMEPADS) {
+        DeviceKind::Gamepad
+    } else if has(MICE) {
+        DeviceKind::Mouse
+    } else if has(KEYBOARDS) {
+        DeviceKind::Keyboard
+    } else if has(SPEAKERS) {
+        DeviceKind::Speaker
+    } else if has(HEADPHONES) {
         DeviceKind::Headphones
     } else {
         DeviceKind::Other
@@ -432,20 +455,28 @@ fn paired() -> Vec<Bluetooth> {
             .into_iter()
             .filter_map(|d| {
                 let p = d.Properties().ok()?;
-                let u16_prop = |k: &HSTRING| p.Lookup(k).ok()?.cast::<windows::Foundation::IReference<u16>>().ok()?.Value().ok();
+                let u16_prop = |k: &HSTRING| -> Option<u16> {
+                    let v = p.Lookup(k).ok()?;
+                    if let Ok(r) = v.cast::<windows::Foundation::IReference<u16>>() {
+                        return r.Value().ok();
+                    }
+                    if let Ok(r) = v.cast::<windows::Foundation::IReference<u32>>() {
+                        return r.Value().ok().map(|n| n as u16);
+                    }
+                    v.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok().map(u16::from)
+                };
                 let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
                 let cid = p.Lookup(AEP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
                 let name = d.Name().ok()?.to_string();
-                let mut kind = classify_name(&name);
-                if kind == DeviceKind::Other {
-                    if let Some(a) = u16_prop(APPEARANCE) {
-                        kind = bt_appearance_kind(a);
-                    }
-                }
+                // Prefer hardware Bluetooth metadata first so every brand is classified accurately.
+                let mut kind = u16_prop(APPEARANCE).map(bt_appearance_kind).unwrap_or(DeviceKind::Other);
                 if kind == DeviceKind::Other {
                     if let Some(maj) = u16_prop(COD_MAJOR) {
                         kind = bt_cod_kind(maj, u16_prop(COD_MINOR).unwrap_or(0));
                     }
+                }
+                if kind == DeviceKind::Other {
+                    kind = classify_generic(&name);
                 }
                 let locked = kind != DeviceKind::Other;
                 Some((Bluetooth { name, connected: on, battery: None, kind }, cid, locked))
@@ -508,7 +539,16 @@ fn paired() -> Vec<Bluetooth> {
         scan(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), true);
         scan(h!("System.Devices.DeviceInstanceId:~<\"HID\""), false);
     }
-    let mut devices: Vec<Bluetooth> = out.into_iter().map(|(d, _, _)| d).filter(|d| !d.name.is_empty()).collect();
+    let mut devices = Vec::new();
+    for (mut d, _, _) in out {
+        if d.name.is_empty() {
+            continue;
+        }
+        if d.kind == DeviceKind::Other {
+            d.kind = classify_model(&d.name);
+        }
+        devices.push(d);
+    }
     devices.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     devices
 }
@@ -628,7 +668,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         for kind in [RadioKind::WiFi, RadioKind::Bluetooth] {
             if let Some(r) = radio(kind) {
                 let send = own.clone();
-                let _ = r.StateChanged(&windows::Foundation::TypedEventHandler::new(move |_, _| {
+                let _ = r.StateChanged(&TypedEventHandler::new(move |_, _| {
                     let _ = send.send(Cmd::Refresh);
                     Ok(())
                 }));
@@ -636,6 +676,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                 std::mem::forget(r);
             }
         }
+        watch_devices(own.clone());
         let mut net = Net::default();
         let mut pending: Option<Scan> = None;
         let mut last = None;
@@ -731,6 +772,56 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
     });
     tx
 }
+/// Watch paired Classic and LE Bluetooth devices so connects and disconnects update immediately.
+fn watch_devices(send: Sender<Cmd>) {
+    const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    let armed = Arc::new(AtomicBool::new(false));
+    let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+    for selector in [BluetoothDevice::GetDeviceSelectorFromPairingState(true), BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)] {
+        let Ok(sel) = selector else { continue };
+        let Ok(w) = DeviceInformation::CreateWatcherAqsFilterAndAdditionalProperties(&sel, &props) else { continue };
+        let ready = Arc::new(AtomicBool::new(false));
+        let kick = || {
+            let (ready, armed, send) = (ready.clone(), armed.clone(), send.clone());
+            move || {
+                if ready.load(Relaxed) && !armed.swap(true, Relaxed) {
+                    let (armed, send) = (armed.clone(), send.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(500));
+                        armed.store(false, Relaxed);
+                        let _ = send.send(Cmd::Devices);
+                        std::thread::sleep(Duration::from_millis(1800));
+                        let _ = send.send(Cmd::Devices);
+                    });
+                }
+            }
+        };
+        let a = kick();
+        let _ = w.Added(&TypedEventHandler::new(move |_, _| {
+            a();
+            Ok(())
+        }));
+        let u = kick();
+        let _ = w.Updated(&TypedEventHandler::new(move |_, _| {
+            u();
+            Ok(())
+        }));
+        let r = kick();
+        let _ = w.Removed(&TypedEventHandler::new(move |_, _| {
+            r();
+            Ok(())
+        }));
+        let _ = w.EnumerationCompleted(&TypedEventHandler::new(move |_, _| {
+            ready.store(true, Relaxed);
+            Ok(())
+        }));
+        if w.Start().is_ok() {
+            // Keep it: the watcher stops when dropped.
+            std::mem::forget(w);
+        }
+    }
+}
+
 fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
     let tx = tx.clone();
     std::thread::spawn(move || {
@@ -814,15 +905,15 @@ mod tests {
     }
     #[test]
     fn classifies_wireless_peripherals() {
-        assert_eq!(classify_name("WH-1000XM5"), DeviceKind::Headphones);
-        assert_eq!(classify_name("AirPods Pro"), DeviceKind::Headphones);
-        assert_eq!(classify_name("JBL Flip 6"), DeviceKind::Speaker);
-        assert_eq!(classify_name("MX Master 3S"), DeviceKind::Mouse);
-        assert_eq!(classify_name("Keychron K2"), DeviceKind::Keyboard);
-        assert_eq!(classify_name("LEOBOG Hi8SE 5.0"), DeviceKind::Keyboard);
-        assert_eq!(classify_name("Xbox Wireless Controller"), DeviceKind::Gamepad);
-        assert_eq!(classify_name("DualSense Wireless Controller"), DeviceKind::Gamepad);
-        assert_eq!(classify_name("Unknown Gadget"), DeviceKind::Other);
+        assert_eq!(classify_generic("AirPods Pro"), DeviceKind::Headphones);
+        assert_eq!(classify_generic("Bluetooth Keyboard"), DeviceKind::Keyboard);
+        assert_eq!(classify_generic("Wireless Mouse"), DeviceKind::Mouse);
+        assert_eq!(classify_generic("DualSense Wireless Controller"), DeviceKind::Gamepad);
+        assert_eq!(classify_generic("Unknown Gadget"), DeviceKind::Other);
+        assert_eq!(classify_model("WH-1000XM5"), DeviceKind::Headphones);
+        assert_eq!(classify_model("JBL Flip 6"), DeviceKind::Speaker);
+        assert_eq!(classify_model("MX Master 3S"), DeviceKind::Mouse);
+        assert_eq!(classify_model("LEOBOG Hi8SE 5.0"), DeviceKind::Keyboard);
         assert_eq!(bt_appearance_kind(961), DeviceKind::Keyboard);
         assert_eq!(bt_appearance_kind(962), DeviceKind::Mouse);
         assert_eq!(bt_appearance_kind(964), DeviceKind::Gamepad);
