@@ -29,6 +29,7 @@ struct Flow<'u, 'a, 'p> {
     c: Palette,
     x: f32,
     h: f32,
+    baseline: Option<f32>,
 }
 impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn add(&mut self, w: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -44,15 +45,22 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
+    /// An emoji or symbol centred vertically on its own, without sharing the text baseline.
+    fn emoji(&mut self, s: &str, size: f32, col: Color) {
+        let w = self.sh.measure(s, size, 400, None).0.ceil() + 1.0;
+        self.add(w, |ui, r| ui.text(s, r, size, 400, col));
+    }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
     fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
-        self.add(w, |ui, r| ui.text(s, r, size, weight, col));
+        let dy = self.baseline.map_or(0.0, |b| self.sh.baseline_shift(size, weight, b));
+        self.add(w, |ui, r| ui.text(s, r.offset(0.0, dy), size, weight, col));
     }
     /// Like `sized`, centred horizontally in its slot so margins stay even across changing digits.
     fn sized_center(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
-        self.add(w, |ui, r| ui.center(s, r, size, weight, col));
+        let dy = self.baseline.map_or(0.0, |b| self.sh.baseline_shift(size, weight, b));
+        self.add(w, |ui, r| ui.center(s, r.offset(0.0, dy), size, weight, col));
     }
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
@@ -61,7 +69,8 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     let h = if i == Island::Pill { pill_height(st) } else { H };
-    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
+    let baseline = (i != Island::Pill).then_some(13.0);
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h, baseline };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
@@ -87,7 +96,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    let baseline = (i != Island::Pill).then_some(13.0);
+    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h, baseline }, st, ctx, i);
 }
 
 /// What an island says, in words.
@@ -290,7 +300,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
+                    f.emoji(sky_glyph(w.sky, w.day), 14.0, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
@@ -628,6 +638,7 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
+            f.baseline = Some(13.5);
             let left = t.left().as_secs_f32();
             f.gap(10.0);
             f.add(28.0, |ui, r| {
@@ -728,6 +739,7 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Next(start, title) => {
             let min = (start - st.now + 59) / 60;
+            f.baseline = Some(13.0);
             f.gap(16.0);
             f.icon(g::CALENDAR, 15.0, c.accent);
             f.gap(10.0);
