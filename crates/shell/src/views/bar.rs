@@ -8,7 +8,8 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{local, plural, span, tr, weekday_short};
+use smooth_platform::net::{Bluetooth, DeviceKind};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
@@ -117,6 +118,14 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Devices => connected_devices(st)
+            .into_iter()
+            .map(|d| match d.battery {
+                Some(p) => format!("{} {}", d.name, smooth_core::i18n::percent(p)),
+                None => d.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
         _ => String::new(),
     }
 }
@@ -154,6 +163,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Devices => Some((local("Device battery").into(), Act::Toggle(What::Widget(i)))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
@@ -249,9 +259,90 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
         g::BATTERY[i.min(10)]
     }
 }
+pub fn device_glyph(k: DeviceKind) -> char {
+    match k {
+        DeviceKind::Headphones => g::HEADPHONES,
+        DeviceKind::Speaker => g::SPEAKER,
+        DeviceKind::Mouse => g::MOUSE,
+        DeviceKind::Keyboard => g::KEYBOARD,
+        DeviceKind::Gamepad => g::GAMEPAD,
+        DeviceKind::Other => g::BLUETOOTH,
+    }
+}
+pub fn device_kind_name(k: DeviceKind) -> &'static str {
+    match k {
+        DeviceKind::Headphones => local("Headphones"),
+        DeviceKind::Speaker => local("Speaker"),
+        DeviceKind::Mouse => local("Mouse"),
+        DeviceKind::Keyboard => local("Keyboard"),
+        DeviceKind::Gamepad => local("Gamepad"),
+        DeviceKind::Other => local("Wireless device"),
+    }
+}
+pub fn device_battery_color(c: &Palette, pct: u8) -> Color {
+    if pct <= 15 {
+        c.bad
+    } else if pct <= 25 {
+        c.warn
+    } else {
+        c.good
+    }
+}
+/// Connected wireless peripherals, ordered with battery-reporting ones first.
+pub fn connected_devices(st: &State) -> Vec<&Bluetooth> {
+    let mut out: Vec<&Bluetooth> = st.net.devices.iter().filter(|d| d.connected).collect();
+    out.sort_by_key(|d| (d.battery.is_none(), d.name.to_lowercase()));
+    out
+}
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
+}
+
+fn devices_bar(f: &mut Flow, st: &State) {
+    let list = connected_devices(st);
+    if list.is_empty() {
+        return;
+    }
+    let c = f.c;
+    let with_bat: Vec<&Bluetooth> = list.iter().copied().filter(|d| d.battery.is_some()).collect();
+    let shown: Vec<&Bluetooth> = if !with_bat.is_empty() { with_bat.into_iter().take(3).collect() } else { list.iter().copied().take(1).collect() };
+    let extra = list.len().saturating_sub(shown.len());
+    f.gap(12.0);
+    for (idx, d) in shown.iter().enumerate() {
+        if idx > 0 {
+            f.gap(10.0);
+        }
+        let low = d.battery.is_some_and(|p| p <= 15);
+        let warn = d.battery.is_some_and(|p| p <= 25);
+        let icon_col = if low {
+            c.bad
+        } else if warn {
+            c.warn
+        } else {
+            c.dim
+        };
+        f.icon(device_glyph(d.kind), 15.0, icon_col);
+        f.gap(5.0);
+        match d.battery {
+            Some(p) => {
+                let text_col = if low {
+                    c.bad
+                } else if warn {
+                    c.warn
+                } else {
+                    c.text
+                };
+                f.sized(&smooth_core::i18n::percent(p), "88%", 13.0, 600, text_col);
+            }
+            None => f.text("–", 13.0, 400, c.dim),
+        }
+    }
+    if extra > 0 {
+        f.gap(7.0);
+        f.text(&format!("+{extra}"), 12.5, 400, c.dim);
+    }
+    f.gap(12.0);
 }
 
 fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
@@ -282,6 +373,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Devices => return devices_bar(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);

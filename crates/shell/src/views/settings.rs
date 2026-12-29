@@ -5,7 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
-use smooth_core::i18n::{plural, tr};
+use smooth_core::i18n::{local, plural, tr};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
@@ -191,6 +191,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Devices => local("Device battery"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -226,8 +227,7 @@ fn rows(l: &mut List, p: Page) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
-            let vi = smooth_core::i18n::language_code() == "vi";
-            let (name, sub) = if vi { ("Đổ bóng", "Độ đậm của bóng dưới thanh và bảng") } else { ("Shadow", "How strong the drop shadow is") };
+            let (name, sub) = (local("Shadow"), local("How strong the drop shadow is"));
             if let Some(q) = l.row(name, sub, 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 166.0, 30.0);
                 l.ui.slider(r, cfg.look.shadow, None, name, Slide::Shadow);
@@ -488,6 +488,9 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            l.section(local("Mod & credits"));
+            l.button(local("Based on Smooth 0.6.0 by fursonek"), local("Original open-source project"), "GitHub", Act::Url("https://github.com/fursonek/smooth".into()));
+            l.button(local("Modified by tuannghiak49-byte"), local("Custom fork with UI tweaks and updates"), "GitHub", Act::Url("https://github.com/tuannghiak49-byte/smooth-minus-".into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

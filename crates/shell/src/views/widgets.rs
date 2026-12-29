@@ -4,7 +4,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::{Count, Island, Seat};
 use smooth_core::date::{Date, DAY};
-use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::i18n::{capital, local, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
@@ -34,6 +34,11 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Devices => {
+                let n = connected_devices(st).len();
+                let body = if n == 0 { 116.0 } else { (n as f32 * 74.0).min(370.0) };
+                (340.0, (PAD * 2.0 + 34.0 + body + 44.0).min(max))
+            }
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -141,6 +146,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.button(foot, None, tr("Personalisation"), Kind::Normal, Act::Url("ms-settings:personalization-background".into()));
             ui.out.body = Some((a, st.wallpapers.len().div_ceil(3) as f32 * 88.0));
         }
+        Island::Devices => devices_widget(ui, a),
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
             let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
@@ -515,9 +521,75 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
     }
 }
 
+fn devices_widget(ui: &mut Ui, mut a: Rect) {
+    let list = connected_devices(ui.st);
+    let count = if list.is_empty() { String::new() } else { list.len().to_string() };
+    title(ui, &mut a, local("Device battery"), &count);
+    a.cut_top(4.0);
+    let mut foot = a.cut_bottom(34.0);
+    a.cut_bottom(10.0);
+    let rw = (ui.p.measure(tr("Refresh"), 13.0, 600) + 40.0).min(140.0);
+    ui.button(foot.cut_left(rw), Some(g::REFRESH), tr("Refresh"), Kind::Normal, Act::RefreshDevices);
+    foot.cut_left(8.0);
+    ui.button(foot, Some(g::BLUETOOTH), tr("Devices"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
+    if list.is_empty() {
+        ui.empty(a, g::BLUETOOTH, local("No wireless devices connected"), "");
+    } else {
+        ui.out.body = Some((a, list.len() as f32 * 74.0));
+    }
+}
+
+fn devices_body(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for d in connected_devices(st) {
+        let r = a.cut_top(74.0).inset(0.0, 4.0);
+        ui.card(r);
+        let mut q = r.inset(14.0, 10.0);
+        let badge = q.cut_left(36.0).center(36.0, 36.0);
+        let col = d.battery.map_or(c.accent, |p| device_battery_color(&c, p));
+        ui.p.circle(badge.cx(), badge.cy(), 18.0, col.alpha(0.18));
+        ui.p.icon(device_glyph(d.kind), badge, 16.0, col);
+        q.cut_left(12.0);
+        let mut top = q.cut_top(19.0);
+        match d.battery {
+            Some(p) => {
+                let text_col = if p <= 15 {
+                    c.bad
+                } else if p <= 25 {
+                    c.warn
+                } else {
+                    c.text
+                };
+                ui.right(&smooth_core::i18n::percent(p), top.cut_right(48.0), 13.0, 600, text_col);
+            }
+            None => ui.right("–", top.cut_right(48.0), 13.0, 400, c.dim),
+        }
+        ui.text(&d.name, top, 13.0, 600, c.text);
+        let sub_row = q.cut_top(16.0);
+        let kind_label = device_kind_name(d.kind);
+        let (sub, sub_col) = match d.battery {
+            Some(p) if p <= 15 => (format!("{kind_label} · {}", local("Low battery")), c.bad),
+            Some(_) => (format!("{kind_label} · {}", tr("Connected")), c.dim),
+            None => (format!("{kind_label} · {}", local("Battery not reported")), c.faint),
+        };
+        ui.text(&sub, sub_row, 11.5, 400, sub_col);
+        let bar = rect(q.x, r.bottom() - 15.0, q.w, 5.0);
+        ui.p.fill(bar, 2.5, c.track);
+        if let Some(p) = d.battery {
+            let v = p as f32 / 100.0;
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(5.0), bar.h), 2.5, device_battery_color(&c, p));
+        }
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Devices) {
+        devices_body(ui);
+        return;
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
