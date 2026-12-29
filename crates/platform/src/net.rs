@@ -458,6 +458,7 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
                             let _ = send.send(Cmd::Devices);
                             later(&send, 1500, Cmd::Devices);
                             later(&send, 3500, Cmd::Devices);
+                            later(&send, 5500, Cmd::Devices);
                         } else {
                             crate::util::run("ms-settings:bluetooth", "", false);
                         }
