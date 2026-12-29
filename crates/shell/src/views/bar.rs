@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, DateFormat, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{local, plural, span, tr, weekday_short};
@@ -227,6 +227,13 @@ pub fn sky_glyph(s: Sky, day: bool) -> &'static str {
         Sky::Storm => "⛈️",
     }
 }
+pub fn bar_date(st: &State, day: Date) -> String {
+    match st.cfg.general.date {
+        DateFormat::Short => format!("{} {}", weekday_short(day.weekday()), day.d),
+        DateFormat::Numeric => format!("{:02}/{:02}/{:04}", day.d, day.m, day.y),
+        DateFormat::Full => format!("{}, {:02}/{:02}/{:04}", weekday_short(day.weekday()), day.d, day.m, day.y),
+    }
+}
 pub fn degrees(st: &State, t: f32) -> String {
     let t = if st.cfg.weather.units == smooth_core::config::Units::Fahrenheit { t * 1.8 + 32.0 } else { t };
     format!("{}°", t.round() as i32)
@@ -419,7 +426,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 12.5, 400, c.dim);
+                f.text(&bar_date(st, day), 12.5, 400, c.dim);
                 f.gap(7.0);
                 f.sized_center(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
@@ -889,6 +896,18 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn bar_date_formats() {
+        use super::*;
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let d = Date::new(2026, 12, 29);
+        st.cfg.general.date = DateFormat::Numeric;
+        assert_eq!(bar_date(&st, d), "29/12/2026");
+        st.cfg.general.date = DateFormat::Full;
+        assert!(bar_date(&st, d).ends_with(", 29/12/2026"));
     }
 
     #[test]
