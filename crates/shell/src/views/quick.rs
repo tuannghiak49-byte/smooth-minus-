@@ -6,6 +6,7 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use smooth_platform::power::Mode;
 use std::rc::Rc;
+use std::time::Instant;
 
 const W: f32 = 384.0;
 const PAD: f32 = 16.0;
@@ -411,8 +412,11 @@ pub fn body(ui: &mut Ui, q: Quick) {
             }
         }
         Quick::Bluetooth => {
+            let now = Instant::now();
+            let vi = smooth_core::i18n::language_code() == "vi";
             for (i, d) in st.net.devices.iter().enumerate() {
                 let open = st.bt_pick.as_deref() == Some(d.name.as_str());
+                let busy = st.bt_busy.as_ref().is_some_and(|(n, want, until)| *n == d.name && d.connected != *want && now < *until);
                 let box_r = a.cut_top(if open { 92.0 } else { 48.0 }).inset(0.0, 2.0);
                 if open {
                     ui.p.fill(box_r, 12.0, c.card);
@@ -426,14 +430,36 @@ pub fn body(ui: &mut Ui, q: Quick) {
                 if let Some(b) = d.battery {
                     ui.right(&smooth_core::i18n::percent(b), r.cut_right(44.0), 12.5, 600, c.dim);
                 }
+                let status = if busy {
+                    match (vi, d.connected) {
+                        (true, true) => "Đang ngắt kết nối…",
+                        (true, false) => "Đang kết nối…",
+                        (false, true) => "Disconnecting…",
+                        (false, false) => "Connecting…",
+                    }
+                } else if d.connected {
+                    tr("Connected")
+                } else {
+                    tr("Paired")
+                };
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(status, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, if busy { c.accent } else { c.dim });
                 if open {
                     let mut bar = block.inset(12.0, 6.0);
-                    let disconnect = if smooth_core::i18n::language_code() == "vi" { "Ngắt kết nối" } else { "Disconnect" };
-                    let label = if d.connected { disconnect } else { tr("Connect") };
+                    let disconnect = if vi { "Ngắt kết nối" } else { "Disconnect" };
+                    let label = if busy {
+                        status
+                    } else if d.connected {
+                        disconnect
+                    } else {
+                        tr("Connect")
+                    };
                     let w = (ui.p.measure(label, 13.0, 600) + 28.0).max(96.0);
-                    ui.button(bar.cut_right(w), None, label, if d.connected { Kind::Normal } else { Kind::Primary }, Act::BluetoothToggle(i));
+                    if busy {
+                        ui.button(bar.cut_right(w), None, label, Kind::Quiet, Act::None).glow = None;
+                    } else {
+                        ui.button(bar.cut_right(w), None, label, if d.connected { Kind::Normal } else { Kind::Primary }, Act::BluetoothToggle(i));
+                    }
                 }
             }
         }

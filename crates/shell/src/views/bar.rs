@@ -44,14 +44,15 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     fn text(&mut self, s: &str, size: f32, weight: u16, col: Color) {
         self.sized(s, s, size, weight, col);
     }
-    fn text_y(&mut self, s: &str, size: f32, weight: u16, col: Color, dy: f32) {
-        let w = self.sh.measure(s, size, weight, None).0.ceil() + 1.0;
-        self.add(w, |ui, r| ui.text(s, rect(r.x, r.y + dy, r.w, r.h), size, weight, col));
-    }
     /// Text in the space `like` would take, so that the island does not twitch with every digit.
     fn sized(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
         let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
         self.add(w, |ui, r| ui.text(s, r, size, weight, col));
+    }
+    /// Like `sized`, centred horizontally in its slot so margins stay even across changing digits.
+    fn sized_center(&mut self, s: &str, like: &str, size: f32, weight: u16, col: Color) {
+        let w = self.sh.measure(s, size, weight, None).0.max(self.sh.measure(like, size, weight, None).0).ceil() + 1.0;
+        self.add(w, |ui, r| ui.center(s, r, size, weight, col));
     }
     fn icon(&mut self, glyph: char, size: f32, col: Color) {
         self.add(size + 2.0, |ui, r| ui.p.icon(glyph, r, size, col));
@@ -289,19 +290,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             };
             if let Some(w) = &st.weather {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
-                    f.text_y(sky_glyph(w.sky, w.day), 14.0, 400, c.text, -1.0);
+                    f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
-                    f.text_y(&degrees(st, w.temp), 13.0, 600, c.text, 0.0);
+                    f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
-                    f.icon(g::MIC, 13.0, c.warn);
+                    f.icon(g::MIC, 14.0, c.warn);
                     f.gap(7.0);
                 }
                 if !st.in_use.camera.is_empty() {
-                    f.icon(g::CAMERA, 13.0, c.good);
+                    f.icon(g::CAMERA, 14.0, c.good);
                     f.gap(7.0);
                 }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
@@ -309,23 +310,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(3.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 13.0, 400, c.dim);
+                    f.icon(battery_glyph(b), 16.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                    f.gap(4.0);
+                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
-                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+                f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 12.5, 400, c.dim);
                 f.gap(7.0);
-                f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.0, 600, c.text);
+                f.sized_center(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
             f.gap(6.0);
             return;
         }
         _ => {}
     }
-    f.gap(10.0);
+    f.gap(12.0);
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -405,15 +406,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.sized(&percent(shown), "88%", 13.0, 600, c.text);
             }
             if !any {
-                f.icon(g::BOLT, 14.0, c.dim);
+                f.icon(g::BOLT, 15.0, c.dim);
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
             }
         }
         Island::Github => {
             let today = st.github.iter().find(|d| d.0 == day).map_or(0, |d| d.2);
-            f.icon(g::CODE, 14.0, c.dim);
-            f.gap(8.0);
+            f.icon(g::CODE, 15.0, c.dim);
+            f.gap(7.0);
             f.text(&today.to_string(), 13.0, 600, c.text);
             f.gap(5.0);
             f.text(tr("today"), 12.5, 400, c.dim);
@@ -425,11 +426,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::ScreenTime => {
-            for (id, _) in st.screen.top(day, 3) {
-                f.add(20.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
+            let top = st.screen.top(day, 3);
+            for (id, _) in &top {
+                f.add(20.0, |ui, r| ui.picture(&IconRef::App(id.clone()), r.center(20.0, 20.0)));
                 f.gap(3.0);
             }
-            f.gap(5.0);
+            if !top.is_empty() {
+                f.gap(5.0);
+            }
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
@@ -446,7 +450,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(14.0);
+    f.gap(12.0);
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
