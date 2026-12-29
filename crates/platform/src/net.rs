@@ -422,7 +422,7 @@ fn paired() -> Vec<Bluetooth> {
     }
     // Battery levels and PnP device classes hang on child driver nodes sharing the same ContainerId.
     if out.iter().any(|(d, _)| d.connected) {
-        let scan = |filter: &HSTRING, by_name: bool| {
+        let mut scan = |filter: &HSTRING, by_name: bool| {
             let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone(), PNP_CONTAINER.clone(), CLASS_GUID.clone()].into();
             let op = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(filter, &props, DeviceInformationKind::Device);
             let Ok(all) = op.and_then(|o| o.join()) else { return };
