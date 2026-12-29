@@ -47,8 +47,8 @@ pub struct Shared {
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
     widths: RefCell<Widths>,
-    /// Vertical optical centring offsets (in DIPs), by size and weight.
-    shifts: RefCell<HashMap<(u32, u16), f32>>,
+    /// Cached vertical metrics `(optical_shift, cap_height)` in DIPs, by size and weight.
+    shifts: RefCell<HashMap<(u32, u16), (f32, f32)>>,
     /// Texts that did not fit where they were drawn, once somebody asked for them.
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
@@ -160,26 +160,35 @@ impl Shared {
         }
         out
     }
-    /// Shift (in DIPs) that moves a single line from DirectWrite's line-box centre to its cap-height centre.
-    fn optical_shift(&self, size: f32, weight: u16) -> f32 {
+    /// Optical centring shift and cap height (in DIPs) for a single line.
+    fn vertical(&self, size: f32, weight: u16) -> (f32, f32) {
         let key = ((size * 100.0) as u32, weight);
-        if let Some(&dy) = self.shifts.borrow().get(&key) {
-            return dy;
+        if let Some(&v) = self.shifts.borrow().get(&key) {
+            return v;
         }
         let name = if size >= 18.0 { self.family.borrow().1.clone() } else { self.family.borrow().0.clone() };
-        let dy = match self.font_metrics(&name, weight) {
+        let v = match self.font_metrics(&name, weight) {
             Some(m) if m.designUnitsPerEm > 0 && m.capHeight > 0 => {
+                let em = m.designUnitsPerEm as f32;
                 let diff = m.ascent as f32 - m.descent as f32 - m.lineGap as f32 - m.capHeight as f32;
-                -size * diff / (2.0 * m.designUnitsPerEm as f32)
+                (-size * diff / (2.0 * em), size * m.capHeight as f32 / em)
             }
-            _ => 0.0,
+            _ => (0.0, size * 0.7),
         };
         let mut s = self.shifts.borrow_mut();
         if s.len() > 256 {
             s.clear();
         }
-        s.insert(key, dy);
-        dy
+        s.insert(key, v);
+        v
+    }
+    /// Shift (in DIPs) that moves a single line from DirectWrite's line-box centre to its cap-height centre.
+    fn optical_shift(&self, size: f32, weight: u16) -> f32 {
+        self.vertical(size, weight).0
+    }
+    /// Extra vertical shift (in DIPs) so a line of `size` shares its baseline with a `reference`-sized line.
+    pub fn baseline_shift(&self, size: f32, weight: u16, reference: f32) -> f32 {
+        (self.vertical(reference, 600).1 - self.vertical(size, weight).1) / 2.0
     }
     fn font_metrics(&self, name: &HSTRING, weight: u16) -> Option<DWRITE_FONT_METRICS> {
         unsafe {
@@ -431,7 +440,7 @@ impl<'a> Painter<'a> {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
-            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+            self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP, DWRITE_MEASURING_MODE_NATURAL);
         }
     }
     fn upload(&self, b: &Bitmap) -> Option<ID2D1Bitmap1> {
