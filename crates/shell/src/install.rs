@@ -31,9 +31,15 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
+fn same_exe(stored: &str, current: &Path) -> bool {
+    let clean = |s: &str| s.trim().trim_matches('"').replace('/', "\\");
+    let (a, b) = (clean(stored), clean(&current.to_string_lossy()));
+    !a.is_empty() && a.eq_ignore_ascii_case(&b)
+}
+
 pub fn autostart() -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some_and(|v| same_exe(&v, &exe()))
 }
 pub fn set_autostart(on: bool) -> Done {
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
@@ -297,8 +303,17 @@ pub fn claude_line() {
 
 #[cfg(test)]
 mod tests {
-    use super::copy;
+    use super::{copy, same_exe};
     use std::path::Path;
+
+    #[test]
+    fn autostart_matches_only_this_copy() {
+        let mine = Path::new(r"C:\Users\Me\AppData\Local\Programs\Smooth\smooth.exe");
+        assert!(same_exe(r#""C:\Users\Me\AppData\Local\Programs\Smooth\smooth.exe""#, mine));
+        assert!(same_exe("c:/users/me/appdata/local/programs/smooth/smooth.exe", mine));
+        assert!(!same_exe(r#""C:\Users\Me\Downloads\smooth.exe""#, mine));
+        assert!(!same_exe("", mine));
+    }
 
     #[test]
     fn knows_which_copy_a_status_line_runs() {
