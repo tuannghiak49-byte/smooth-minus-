@@ -68,6 +68,7 @@ pub enum Tick {
     Files,
     Towns,
     Rescan,
+    Devices,
     Weather,
     Calendars,
     Github,
@@ -355,7 +356,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Devices, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -513,6 +514,12 @@ impl App {
         } else if !stats {
             self.cancel(Tick::Stats);
         }
+        let devices = widget == Some(Island::Devices) || bar && self.st.cfg.bar.order.contains(&Island::Devices);
+        if devices && !self.waiting(Tick::Devices) {
+            self.after(Tick::Devices, if widget == Some(Island::Devices) { 10_000 } else { 30_000 });
+        } else if !devices {
+            self.cancel(Tick::Devices);
+        }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
@@ -658,6 +665,13 @@ impl App {
                 let _ = self.to.net.send(cmd);
                 self.after(Tick::Rescan, 10_000);
             }
+            Tick::Devices => {
+                let open = self.panel() == Some(&What::Widget(Island::Devices));
+                if open || self.st.cfg.bar.order.contains(&Island::Devices) {
+                    let _ = self.to.net.send(net::Cmd::Devices);
+                    self.after(Tick::Devices, if open { 10_000 } else { 30_000 });
+                }
+            }
             Tick::Weather => {
                 if let Some(t) = &self.st.cfg.weather.town {
                     jobs::weather(&self.link, t);
@@ -782,6 +796,9 @@ impl App {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
+                if self.st.cfg.bar.order.contains(&Island::Devices) {
+                    self.later(Tick::Devices, 2000);
+                }
                 self.power();
                 self.refresh_power();
             }
@@ -1730,6 +1747,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Devices) => self.later(Tick::Devices, 0),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2183,6 +2201,9 @@ impl App {
         }
         if (was.bar.order != now.bar.order || was.bar.disk != now.bar.disk) && now.bar.order.contains(&Island::Disk) {
             self.later(Tick::Stats, 0);
+        }
+        if was.bar.order != now.bar.order && now.bar.order.contains(&Island::Devices) {
+            self.later(Tick::Devices, 0);
         }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);

@@ -20,7 +20,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { bar::size(st, sh, *ctx, *i).0 } }).collect();
     // Keep the user's position in the order even when all favourite apps are closed.
-    items.retain(|i| i.kind != Island::Tray || i.w > 0.0);
+    items.retain(|i| !matches!(i.kind, Island::Tray | Island::Devices) || i.w > 0.0);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
@@ -143,6 +143,20 @@ mod tests {
         }
         let width = bar::size(&st, &sh, ctx, Island::Tray).0;
         assert!(width > 42.0 && width <= ctx.w * 0.2);
+    }
+
+    #[test]
+    fn devices_only_takes_space_when_connected() {
+        let sh = shared();
+        let (mut ctx, mut st) = screen(1920.0, 1080.0);
+        let original = islands(&st, &sh, &mut ctx, None);
+        st.cfg.bar.order.push(Island::Devices);
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
+        st.net.devices.push(smooth_platform::net::Bluetooth { name: "WH-1000XM5".into(), connected: true, battery: Some(85), kind: smooth_platform::net::DeviceKind::Headphones });
+        let shown = islands(&st, &sh, &mut ctx, None);
+        assert!(shown.iter().any(|(i, r)| *i == Island::Devices && r.w > 0.0));
+        st.net.devices[0].connected = false;
+        assert_eq!(islands(&st, &sh, &mut ctx, None), original);
     }
 
     #[test]

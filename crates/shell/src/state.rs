@@ -210,6 +210,7 @@ pub enum Act {
     Bluetooth(bool),
     BluetoothPick(String),
     BluetoothToggle(usize),
+    RefreshDevices,
     Connect(String, bool),
     Disconnect,
     Output(String),

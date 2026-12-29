@@ -304,6 +304,9 @@ impl App {
                     self.dirty |= topic::VIEW;
                 }
             }
+            Act::RefreshDevices => {
+                let _ = self.to.net.send(net::Cmd::Devices);
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
