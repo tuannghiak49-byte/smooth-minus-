@@ -9,8 +9,8 @@ use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{local, plural, span, tr, weekday_short};
-use smooth_platform::net::{Bluetooth, DeviceKind};
 use smooth_core::{rect, Rect};
+use smooth_platform::net::{Bluetooth, DeviceKind};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
