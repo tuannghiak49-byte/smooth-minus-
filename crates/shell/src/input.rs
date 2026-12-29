@@ -3,7 +3,7 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{Place, Poke};
+use crate::surface::{Place, Poke, STEP};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
@@ -1243,6 +1243,8 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
+                self.point(n, Some((x, y)));
+                self.hide_tip();
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
@@ -1269,6 +1271,7 @@ impl App {
                 self.cancel(Tick::Unhover);
             }
             None => {
+                self.point(n, None);
                 self.drag_target = None;
                 self.cancel(Tick::DragRaise);
                 self.after(Tick::Unhover, 350);
@@ -1283,6 +1286,7 @@ impl App {
                 match w.as_slice() {
                     [one] => {
                         self.close(false);
+                        self.poke(&id, Poke::Hop(STEP));
                         wins::activate(*one);
                     }
                     [_, ..] => {
@@ -1295,7 +1299,7 @@ impl App {
                             self.open_soft(What::Windows(id), monitor, from);
                         }
                     }
-                    [] => {}
+                    [] => self.act(Act::Launch(id), self.keyboard()),
                 }
             }
             DragTarget::Window(w) => {
@@ -1304,9 +1308,12 @@ impl App {
             }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
         self.cancel(Tick::DragRaise);
+        if let Some(n) = self.index(h) {
+            self.point(n, None);
+        }
         if self.drag_target.take().is_some() {
             return;
         }

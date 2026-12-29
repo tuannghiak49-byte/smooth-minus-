@@ -432,6 +432,7 @@ pub struct State {
     pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub bt_pick: Option<String>,
+    pub bt_busy: Option<(String, bool, Instant)>,
     pub switch: Vec<isize>,
     pub monitor: isize,
     /// The main one of the screens with a bar.
@@ -514,6 +515,7 @@ impl State {
             screen_day: 0,
             wifi_ask: None,
             bt_pick: None,
+            bt_busy: None,
             switch: vec![],
             monitor: 0,
             main: 0,

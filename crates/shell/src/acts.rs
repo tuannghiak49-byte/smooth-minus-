@@ -51,6 +51,7 @@ impl App {
             Act::Open(w) => {
                 if matches!(w, What::Quick(Quick::Bluetooth)) {
                     self.st.bt_pick = None;
+                    self.st.bt_busy = None;
                 }
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
                 self.open(w, Some(at.monitor), from)
@@ -286,6 +287,7 @@ impl App {
                 self.st.net.bluetooth = Some(on);
                 if !on {
                     self.st.bt_pick = None;
+                    self.st.bt_busy = None;
                 }
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
@@ -296,7 +298,10 @@ impl App {
             }
             Act::BluetoothToggle(i) => {
                 if let Some(d) = self.st.net.devices.get(i) {
-                    let _ = self.to.net.send(net::Cmd::BluetoothToggle(d.name.clone(), !d.connected));
+                    let connect = !d.connected;
+                    self.st.bt_busy = Some((d.name.clone(), connect, Instant::now() + Duration::from_secs(6)));
+                    let _ = self.to.net.send(net::Cmd::BluetoothToggle(d.name.clone(), connect));
+                    self.dirty |= topic::VIEW;
                 }
             }
             Act::Connect(ssid, ask) => {
