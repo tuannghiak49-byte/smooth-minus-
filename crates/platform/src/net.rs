@@ -321,9 +321,37 @@ fn kind_rank(k: DeviceKind) -> u8 {
     match k {
         DeviceKind::Other => 0,
         DeviceKind::Headphones | DeviceKind::Speaker => 1,
-        DeviceKind::Keyboard => 2,
-        DeviceKind::Mouse => 3,
+        DeviceKind::Mouse => 2,
+        DeviceKind::Keyboard => 3,
         DeviceKind::Gamepad => 4,
+    }
+}
+
+fn bt_appearance_kind(appearance: u16) -> DeviceKind {
+    match appearance {
+        961 => DeviceKind::Keyboard,
+        962 => DeviceKind::Mouse,
+        963 | 964 => DeviceKind::Gamepad,
+        2113..=2117 => DeviceKind::Speaker,
+        2368..=2372 => DeviceKind::Headphones,
+        _ => DeviceKind::Other,
+    }
+}
+
+fn bt_cod_kind(major: u16, minor: u16) -> DeviceKind {
+    match major {
+        4 => match minor {
+            5 | 8 | 10 => DeviceKind::Speaker,
+            1 | 2 | 6 | 7 => DeviceKind::Headphones,
+            _ => DeviceKind::Other,
+        },
+        5 => match minor & 0x0f {
+            1 | 2 => DeviceKind::Gamepad,
+            _ if minor & 0x10 != 0 => DeviceKind::Keyboard,
+            _ if minor & 0x20 != 0 => DeviceKind::Mouse,
+            _ => DeviceKind::Other,
+        },
+        _ => DeviceKind::Other,
     }
 }
 
@@ -332,6 +360,7 @@ fn classify_name(name: &str) -> DeviceKind {
     const MICE: &[&str] = &["mouse", "chuột", "chuot", "trackball", "trackpad", "mx master", "mx anywhere", "mx vertical", "mx ergo", "superlight", "deathadder", "basilisk", "orochi"];
     const MICE_MORE: &[&str] = &["g304", "g305", "g502", "g604", "g703", "g903", "aerox", "rival", "model o", "model d", "lamzu", "pulsar", "viper"];
     const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "keychron", "k380", "k580", "k780", "mx keys", "mx mechanical", "aula", "akko", "nuphy", "lofree", "rk61", "rk84", "hhkb"];
+    const KEYBOARDS_MORE: &[&str] = &["leobog", "monsgeek", "epomaker", "cidoo", "xinmeng", "feker", "rainy75", "wobkey", "ajazz", "fl-esports", "leopold", "filco", "varmilo", "ducky", "realforce"];
     const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "homepod", "boombox", "soundlink", "jbl flip", "jbl charge", "jbl clip", "jbl go", "jbl pulse", "jbl xtreme", "marshall", "harman"];
     const SPEAKERS_MORE: &[&str] = &["kilburn", "emberton", "acton", "stanmore", "woburn", "megaboom", "wonderboom", "srs-xb", "srs-xg"];
     const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "wh-1000", "wf-1000", "wh-ch", "wf-c", "quietcomfort", "qc35", "qc45"];
@@ -342,7 +371,7 @@ fn classify_name(name: &str) -> DeviceKind {
         DeviceKind::Gamepad
     } else if has(MICE) || has(MICE_MORE) {
         DeviceKind::Mouse
-    } else if has(KEYBOARDS) {
+    } else if has(KEYBOARDS) || has(KEYBOARDS_MORE) {
         DeviceKind::Keyboard
     } else if has(SPEAKERS) || has(SPEAKERS_MORE) {
         DeviceKind::Speaker
@@ -390,38 +419,57 @@ fn xinput_gamepads() -> Vec<(u32, u8)> {
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
     const AEP_CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const APPEARANCE: &HSTRING = h!("System.Devices.Aep.Bluetooth.Le.Appearance");
+    const COD_MAJOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Major");
+    const COD_MINOR: &HSTRING = h!("System.Devices.Aep.Bluetooth.Cod.Minor");
     const PNP_CONTAINER: &HSTRING = h!("System.Devices.ContainerId");
     const CLASS_GUID: &HSTRING = h!("System.Devices.ClassGuid");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
-    let ask = |selector: Result<HSTRING>| -> Result<Vec<(Bluetooth, Option<GUID>)>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone()].into();
+    let ask = |selector: Result<HSTRING>| -> Result<Vec<(Bluetooth, Option<GUID>, bool)>> {
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone(), APPEARANCE.clone(), COD_MAJOR.clone(), COD_MINOR.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
                 let p = d.Properties().ok()?;
+                let u16_prop = |k: &HSTRING| p.Lookup(k).ok()?.cast::<windows::Foundation::IReference<u16>>().ok()?.Value().ok();
                 let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
                 let cid = p.Lookup(AEP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
                 let name = d.Name().ok()?.to_string();
-                let kind = classify_name(&name);
-                Some((Bluetooth { name, connected: on, battery: None, kind }, cid))
+                let mut kind = classify_name(&name);
+                if kind == DeviceKind::Other {
+                    if let Some(a) = u16_prop(APPEARANCE) {
+                        kind = bt_appearance_kind(a);
+                    }
+                }
+                if kind == DeviceKind::Other {
+                    if let Some(maj) = u16_prop(COD_MAJOR) {
+                        kind = bt_cod_kind(maj, u16_prop(COD_MINOR).unwrap_or(0));
+                    }
+                }
+                let locked = kind != DeviceKind::Other;
+                Some((Bluetooth { name, connected: on, battery: None, kind }, cid, locked))
             })
             .collect())
     };
     let mut out = ask(BluetoothDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default();
-    for (d, cid) in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
-        match out.iter_mut().find(|(o, _)| o.name == d.name) {
-            Some((o, c)) => {
+    for (d, cid, locked) in ask(BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)).unwrap_or_default() {
+        match out.iter_mut().find(|(o, _, _)| o.name == d.name) {
+            Some((o, c, l)) => {
                 o.connected |= d.connected;
                 if c.is_none() {
                     *c = cid;
                 }
+                if !*l && locked {
+                    o.kind = d.kind;
+                    *l = true;
+                }
             }
-            None => out.push((d, cid)),
+            None => out.push((d, cid, locked)),
         }
     }
-    // Battery levels and PnP device classes hang on child driver nodes sharing the same ContainerId.
-    if out.iter().any(|(d, _)| d.connected) {
+    // Battery levels and fallback PnP device classes hang on child driver nodes sharing the same ContainerId.
+    if out.iter().any(|(d, _, _)| d.connected) {
         let mut scan = |filter: &HSTRING, by_name: bool| {
             let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone(), PNP_CONTAINER.clone(), CLASS_GUID.clone()].into();
             let op = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(filter, &props, DeviceInformationKind::Device);
@@ -436,10 +484,10 @@ fn paired() -> Vec<Bluetooth> {
                 }
                 let node_name = node.Name().ok().map(|s| s.to_string()).unwrap_or_default();
                 let pos = cid
-                    .and_then(|g| out.iter().position(|(d, c)| d.connected && *c == Some(g)))
-                    .or_else(|| by_name.then(|| out.iter().position(|(d, _)| d.connected && !d.name.is_empty() && node_name.starts_with(&d.name))).flatten());
+                    .and_then(|g| out.iter().position(|(d, c, _)| d.connected && *c == Some(g)))
+                    .or_else(|| by_name.then(|| out.iter().position(|(d, _, _)| d.connected && !d.name.is_empty() && node_name.starts_with(&d.name))).flatten());
                 if let Some(idx) = pos {
-                    let d = &mut out[idx].0;
+                    let (d, _, locked) = &mut out[idx];
                     if let Some(v) = bat {
                         let v = v.min(100);
                         d.battery = Some(match d.battery {
@@ -448,7 +496,7 @@ fn paired() -> Vec<Bluetooth> {
                             _ => v,
                         });
                     }
-                    if let Some(cls) = cls.filter(|_| classify_name(&d.name) == DeviceKind::Other) {
+                    if let Some(cls) = cls.filter(|_| !*locked) {
                         let hint = class_kind(cls);
                         if kind_rank(hint) > kind_rank(d.kind) {
                             d.kind = hint;
@@ -460,7 +508,7 @@ fn paired() -> Vec<Bluetooth> {
         scan(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), true);
         scan(h!("System.Devices.DeviceInstanceId:~<\"HID\""), false);
     }
-    let mut devices: Vec<Bluetooth> = out.into_iter().map(|(d, _)| d).filter(|d| !d.name.is_empty()).collect();
+    let mut devices: Vec<Bluetooth> = out.into_iter().map(|(d, _, _)| d).filter(|d| !d.name.is_empty()).collect();
     devices.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     devices
 }
@@ -771,8 +819,17 @@ mod tests {
         assert_eq!(classify_name("JBL Flip 6"), DeviceKind::Speaker);
         assert_eq!(classify_name("MX Master 3S"), DeviceKind::Mouse);
         assert_eq!(classify_name("Keychron K2"), DeviceKind::Keyboard);
+        assert_eq!(classify_name("LEOBOG Hi8SE 5.0"), DeviceKind::Keyboard);
         assert_eq!(classify_name("Xbox Wireless Controller"), DeviceKind::Gamepad);
         assert_eq!(classify_name("DualSense Wireless Controller"), DeviceKind::Gamepad);
         assert_eq!(classify_name("Unknown Gadget"), DeviceKind::Other);
+        assert_eq!(bt_appearance_kind(961), DeviceKind::Keyboard);
+        assert_eq!(bt_appearance_kind(962), DeviceKind::Mouse);
+        assert_eq!(bt_appearance_kind(964), DeviceKind::Gamepad);
+        assert_eq!(bt_cod_kind(5, 0x10), DeviceKind::Keyboard);
+        assert_eq!(bt_cod_kind(5, 0x30), DeviceKind::Keyboard);
+        assert_eq!(bt_cod_kind(5, 0x20), DeviceKind::Mouse);
+        assert_eq!(bt_cod_kind(4, 6), DeviceKind::Headphones);
+        assert_eq!(bt_cod_kind(4, 5), DeviceKind::Speaker);
     }
 }
