@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -26,6 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub struct CallWin {
     pub hwnd: isize,
     pub title: String,
+    pub caller: String,
+    pub sub: String,
     pub aumid: String,
     pub exe: String,
 }
@@ -166,8 +169,80 @@ impl Lister {
     }
 }
 
-/// Finds an active incoming-call window (e.g. Zalo's call popup or a ringing Messenger/Facebook browser window).
-/// Cheap to poll: only inspects process metadata when a visible window's title actually matches call text.
+/// Read visible element names inside a compact call popup via Windows UI Automation (e.g. Zalo's Electron card).
+fn popup_texts(h: HWND) -> Vec<String> {
+    thread_local! {
+        static UIA: RefCell<Option<IUIAutomation>> = const { RefCell::new(None) };
+    }
+    if unsafe { IsHungAppWindow(h).as_bool() } {
+        return vec![];
+    }
+    UIA.with_borrow_mut(|slot| {
+        let uia = match slot.as_ref() {
+            Some(u) => u,
+            None => {
+                let Ok(u) = (unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }) else {
+                    return vec![];
+                };
+                slot.insert(u)
+            }
+        };
+        let Ok(root) = (unsafe { uia.ElementFromHandle(h) }) else { return vec![] };
+        let mut out = vec![];
+        if let Ok(name) = unsafe { root.CurrentName() } {
+            let s = name.to_string();
+            let s = s.trim();
+            if !s.is_empty() {
+                out.push(s.to_string());
+            }
+        }
+        let Ok(cond) = (unsafe { uia.CreateTrueCondition() }) else { return out };
+        let Ok(arr) = (unsafe { root.FindAll(TreeScope_Descendants, &cond) }) else { return out };
+        let len = unsafe { arr.Length().unwrap_or(0) }.clamp(0, 48);
+        for i in 0..len {
+            let Ok(el) = (unsafe { arr.GetElement(i) }) else { continue };
+            let Ok(name) = (unsafe { el.CurrentName() }) else { continue };
+            let s = name.to_string();
+            let s = s.trim();
+            if !s.is_empty() && !out.iter().any(|x| x == s) {
+                out.push(s.to_string());
+            }
+        }
+        out
+    })
+}
+
+/// Logical size `(w, h)` in 96-DPI units and whether the popup sits in the bottom-right quadrant of its monitor.
+fn popup_metrics(h: HWND) -> Option<(f32, f32, bool)> {
+    unsafe {
+        if IsIconic(h).as_bool() || IsZoomed(h).as_bool() {
+            return None;
+        }
+        let mut r = RECT::default();
+        GetWindowRect(h, &mut r).ok()?;
+        let (pw, ph) = (r.right - r.left, r.bottom - r.top);
+        if pw <= 0 || ph <= 0 {
+            return None;
+        }
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96, 96);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let scale = (dx.max(96) as f32) / 96.0;
+        let (lw, lh) = (pw as f32 / scale, ph as f32 / scale);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let bottom_right = GetMonitorInfoW(m, &mut mi).as_bool() && {
+            let rc = mi.rcMonitor;
+            let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            cx >= rc.left + (rc.right - rc.left) / 2 && cy >= rc.top + (rc.bottom - rc.top) / 2
+        };
+        Some((lw, lh, bottom_right))
+    }
+}
+
+/// Finds an active incoming-call window:
+/// 1. Any window whose Win32 title matches an incoming call (browsers, Teams, WhatsApp, etc.).
+/// 2. Compact topmost/frameless call popups from desktop chat apps (like Zalo PC's Electron card),
+///    reading the caller name and call status via UI Automation with a geometry fallback for Zalo.
 pub fn active_call() -> Option<CallWin> {
     unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
         unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
@@ -177,8 +252,9 @@ pub fn active_call() -> Option<CallWin> {
     unsafe {
         let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
     }
+    let mut zalo_fallback: Option<CallWin> = None;
     for h in all {
-        unsafe {
+        let (style, ex) = unsafe {
             if !IsWindowVisible(h).as_bool() || cloaked(h) {
                 continue;
             }
@@ -186,17 +262,45 @@ pub fn active_call() -> Option<CallWin> {
             if click_through(ex) {
                 continue;
             }
-        }
+            let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
+            (style, ex)
+        };
+        // Tier 1: fast Win32 title match (browser tabs, standard call windows).
         let t = title(id(h));
-        if t.is_empty() || !smooth_core::toast::is_call_text(&t, "") {
+        if !t.is_empty() && smooth_core::toast::is_call_text(&t, "") {
+            let o = owner_of(h);
+            if smooth_core::toast::is_call_window(&t, &o.exe) {
+                let caller = smooth_core::toast::call_caller(&t);
+                return Some(CallWin { hwnd: id(h), title: t, caller, sub: String::new(), aumid: o.aumid, exe: o.exe });
+            }
+        }
+        // Tier 2: compact topmost/frameless popup owned by a desktop calling app (e.g. Zalo PC).
+        let popup_style = ex.contains(WS_EX_TOPMOST) || ex.contains(WS_EX_TOOLWINDOW) || !style.contains(WS_CAPTION);
+        if !popup_style {
             continue;
         }
-        let o = owner_of(h);
-        if smooth_core::toast::is_call_window(&t, &o.exe) {
-            return Some(CallWin { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe });
+        let Some((lw, lh, bottom_right)) = popup_metrics(h) else { continue };
+        if !(180.0..=520.0).contains(&lw) || !(120.0..=420.0).contains(&lh) {
+            continue;
+        }
+        let exe = process_path(pid(h)).unwrap_or_default();
+        if !smooth_core::toast::is_call_app(&exe) {
+            continue;
+        }
+        let texts = popup_texts(h);
+        if let Some((caller, sub)) = smooth_core::toast::extract_call_from_texts(&texts) {
+            let o = owner_of(h);
+            return Some(CallWin { hwnd: id(h), title: t, caller, sub, aumid: o.aumid, exe: o.exe });
+        }
+        // Fallback specifically for Zalo PC's tall blue bottom-right incoming-call card (~275x186 DIPs;
+        // ordinary message toasts are <= 115 DIPs tall) while Chromium wakes up its UIA tree.
+        let is_zalo = file_stem(&exe).eq_ignore_ascii_case("zalo");
+        if zalo_fallback.is_none() && is_zalo && ex.contains(WS_EX_TOPMOST) && !style.contains(WS_THICKFRAME) && (220.0..=440.0).contains(&lw) && (155.0..=340.0).contains(&lh) && bottom_right {
+            let o = owner_of(h);
+            zalo_fallback = Some(CallWin { hwnd: id(h), title: t, caller: String::new(), sub: String::new(), aumid: o.aumid, exe: o.exe });
         }
     }
-    None
+    zalo_fallback
 }
 
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
@@ -576,6 +680,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// A topmost popup appeared (e.g. an incoming call card from Zalo PC).
+    Popup,
 }
 
 /// Report `Change::Moved` as well.
@@ -615,6 +721,15 @@ pub fn watch(post: Post<Change>) {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
+                    "Chrome_WidgetWin_1" => {
+                        let ex = unsafe { WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32) };
+                        let now = Instant::now();
+                        if ex.contains(WS_EX_TOPMOST) && !click_through(ex) && SHOWN.get().is_none_or(|t| now - t >= Duration::from_millis(250)) {
+                            SHOWN.set(Some(now));
+                            return tell(Change::Popup);
+                        }
+                        return;
+                    }
                     _ => return,
                 }
                 // Explorer may show it as often as we hide it. Whoever hears of it looks again a little later.
