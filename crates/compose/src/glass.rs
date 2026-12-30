@@ -237,18 +237,25 @@ impl Glass {
         }
     }
 
-    /// Re-bind the live host backdrop and nudge DWM so a stale cached blur after a window
-    /// minimize animation clears without flickering.
-    pub fn refresh_backdrop(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
-        if !matches!(s.backdrop, Backdrop::Live) || !self.visible() {
+    /// Temporarily detach the live `HostBackdropBrush` so DWM drops its cached blur surface.
+    pub fn detach_live_backdrop(&self) -> Result<()> {
+        let clear = self.gfx.compositor.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.0)))?;
+        self.backdrop.SetIsVisible(false)?;
+        self.backdrop.SetBrush(&clear)
+    }
+
+    /// Re-attach a fresh live `HostBackdropBrush` after DWM has discarded its stale backdrop cache.
+    pub fn restore_live_backdrop(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        if !matches!(s.backdrop, Backdrop::Live) {
             return Ok(());
         }
         self.apply_live_backdrop(s, p)?;
-        fade(&self.backdrop, Some(0.996), 1.0, Duration::from_millis(16), Duration::ZERO)
+        self.backdrop.SetIsVisible(true)
     }
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        self.backdrop.SetIsVisible(true)?;
         match &s.backdrop {
             Backdrop::Live => self.apply_live_backdrop(s, p)?,
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
