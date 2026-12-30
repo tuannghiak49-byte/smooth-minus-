@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, incoming_call, is_call_text, lines, link, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -25,6 +25,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// True when the notification represents an active incoming call.
+    pub call: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -69,15 +71,18 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+        let body = lines.join("\n");
+        let call = incoming_call(&xml) || is_call_text(&title, &body);
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
             aumid: sender,
             title,
-            body: lines.join("\n"),
+            body,
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            call,
         });
     }
     Some(out)
@@ -96,15 +101,18 @@ fn ask(n: &UserNotification) -> Result<Note> {
         }
     }
     let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+    let body = lines.join("\n");
+    let call = is_call_text(&title, &body);
     Ok(Note {
         id: n.Id()?,
         app: info.as_ref().and_then(|i| i.DisplayInfo().ok()?.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default(),
         aumid: info.and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default(),
         title,
-        body: lines.join("\n"),
+        body,
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        call,
     })
 }
 

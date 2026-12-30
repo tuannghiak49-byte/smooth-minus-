@@ -23,6 +23,14 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct CallWin {
+    pub hwnd: isize,
+    pub title: String,
+    pub aumid: String,
+    pub exe: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Win {
     pub hwnd: isize,
     pub title: String,
@@ -156,6 +164,39 @@ impl Lister {
         owners.retain(|h, _| live.contains(h));
         out
     }
+}
+
+/// Finds an active incoming-call window (e.g. Zalo's call popup or a ringing Messenger/Facebook browser window).
+/// Cheap to poll: only inspects process metadata when a visible window's title actually matches call text.
+pub fn active_call() -> Option<CallWin> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    for h in all {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || cloaked(h) {
+                continue;
+            }
+            let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            if click_through(ex) {
+                continue;
+            }
+        }
+        let t = title(id(h));
+        if t.is_empty() || !smooth_core::toast::is_call_text(&t, "") {
+            continue;
+        }
+        let o = owner_of(h);
+        if smooth_core::toast::is_call_window(&t, &o.exe) {
+            return Some(CallWin { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe });
+        }
+    }
+    None
 }
 
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
