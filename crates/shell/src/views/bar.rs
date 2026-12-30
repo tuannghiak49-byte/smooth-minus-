@@ -77,7 +77,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Call => 62.0,
         _ => PILL_H,
     }
 }
@@ -135,6 +135,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
+            Pill::Call => {
+                let c = st.call.as_ref()?;
+                (format!("{}: {}", c.caller, c.sub), Act::CallOpen)
+            }
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
                 (
@@ -781,6 +785,51 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
             f.gap(8.0);
+        }
+        Pill::Call => {
+            let Some(call) = &st.call else { return };
+            let on_good = if c.dark { smooth_core::color::rgb(0x101014) } else { Color::WHITE };
+            f.gap(14.0);
+            f.add(36.0, |ui, r| {
+                let avatar = r.center(34.0, 34.0);
+                let sender = st.call_sender(call);
+                let face = call.face.as_ref().and_then(|fc| Some((st.icon(&format!("{}{}", crate::icons::FACE, fc.path))?, fc.round)));
+                if let Some((b, round)) = face {
+                    ui.p.image(&b, avatar, if round { avatar.h / 2.0 } else { avatar.h * 0.26 }, 1.0);
+                } else if !sender.is_empty() {
+                    ui.picture(&IconRef::App(sender), avatar);
+                } else {
+                    ui.p.circle(avatar.cx(), avatar.cy(), 17.0, c.good.alpha(0.22));
+                    ui.p.icon(g::PHONE, avatar, 16.0, c.good);
+                }
+                let badge = rect(avatar.right() - 12.0, avatar.bottom() - 12.0, 14.0, 14.0);
+                ui.p.circle(badge.cx(), badge.cy(), 7.5, c.good);
+                ui.p.icon(g::PHONE, badge, 8.5, on_good);
+            });
+            f.gap(12.0);
+            let title = if call.caller.is_empty() { &call.app } else { &call.caller };
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&call.sub, 12.0, 600, None).0).clamp(130.0, 260.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(&call.sub, rect(r.x, 31.0, r.w, 18.0), 12.0, 600, c.good);
+            });
+            f.gap(12.0);
+            let open_label = tr("Open");
+            let bw = (f.sh.measure(open_label, 12.5, 600, None).0 + 36.0).max(74.0).ceil();
+            f.add(bw, |ui, r| {
+                let q = r.center(bw, 30.0);
+                ui.p.fill(q, 15.0, c.good);
+                let mut inner = q.center((ui.p.measure(open_label, 12.5, 600) + 20.0).min(q.w - 10.0), q.h);
+                ui.p.icon(g::PHONE, inner.cut_left(14.0), 12.5, on_good);
+                inner.cut_left(6.0);
+                ui.text(open_label, inner, 12.5, 600, on_good);
+                ui.spot(q, open_label, 15.0, Act::CallOpen);
+            });
+            f.gap(6.0);
+            f.add(30.0, |ui, r| {
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::CallDismiss);
+            });
+            f.gap(12.0);
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
