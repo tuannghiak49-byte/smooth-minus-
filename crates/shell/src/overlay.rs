@@ -280,6 +280,19 @@ impl Overlay {
         Ok(())
     }
 
+    /// Ask DWM to re-sample the live backdrop behind visible glass after a window disappears.
+    pub fn refresh_backdrop(&self, st: &State) {
+        if !matches!(self.style.backdrop, Backdrop::Live) || self.side == Side::Gone {
+            return;
+        }
+        for (_, s) in self.bar.iter().filter(|(i, _)| self.side.shows(*i)) {
+            let _ = s.glass.refresh_backdrop(&self.style, &st.pal);
+        }
+        for s in [&self.pop, &self.sheet, &self.menu].into_iter().flatten() {
+            let _ = s.glass.refresh_backdrop(&self.style, &st.pal);
+        }
+    }
+
     /// Keep maximised windows off the bar.
     pub fn reserve(&mut self, st: &State, on: bool) {
         if !on {

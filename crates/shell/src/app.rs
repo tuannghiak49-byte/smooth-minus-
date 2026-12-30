@@ -80,6 +80,8 @@ pub enum Tick {
     Clean,
     Save,
     Restyle,
+    /// Re-sample the live DWM backdrop after a window minimizes or hides behind the bar.
+    Backdrop,
     Display,
     Trim,
     /// The second click of a double click on a tray icon did not come.
@@ -237,6 +239,8 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    /// One follow-up live-backdrop flush for slower minimize animations (e.g. heavy GPU apps).
+    backdrop_again: bool,
     quit: bool,
 }
 
@@ -335,6 +339,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            backdrop_again: false,
             quit: false,
         };
         a.tidy();
@@ -717,6 +722,18 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            Tick::Backdrop => {
+                if !self.solid() && !self.wallpaper_glass() && self.visible && !self.game {
+                    for s in &self.screens {
+                        s.refresh_backdrop(&self.st);
+                    }
+                    if std::mem::take(&mut self.backdrop_again) {
+                        self.after(Tick::Backdrop, 340);
+                    }
+                } else {
+                    self.backdrop_again = false;
+                }
+            }
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -1003,7 +1020,10 @@ impl App {
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
-            Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
+            Msg::Windows(wins::Change::List) => {
+                self.after(Tick::Windows, 40);
+                self.refresh_backdrop_soon();
+            }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
                 if self.game {
@@ -1228,6 +1248,13 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
+    /// Schedule a live-backdrop refresh once Windows finishes a minimize/hide animation.
+    fn refresh_backdrop_soon(&mut self) {
+        if !self.solid() && !self.wallpaper_glass() && self.visible && !self.game {
+            self.backdrop_again = true;
+            self.later(Tick::Backdrop, 360);
+        }
+    }
     pub fn restyle(&mut self) {
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
@@ -1448,11 +1475,15 @@ impl App {
             // Its picture was looked for while there was no window to ask.
             self.to.loader.load(t.id.clone(), t.windows.first().copied());
         }
+        let vanished = st.wins.iter().any(|old| !old.minimized && list.iter().find(|n| n.hwnd == old.hwnd).is_none_or(|n| n.minimized));
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        if vanished {
+            self.refresh_backdrop_soon();
+        }
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
