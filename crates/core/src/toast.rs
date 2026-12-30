@@ -82,11 +82,19 @@ pub fn is_call_text(title: &str, body: &str) -> bool {
     if combined.trim().is_empty() || call_ended(&combined) {
         return false;
     }
-    const CALLS_A: &[&str] = &["đang gọi", "cuộc gọi đến", "cuộc gọi thoại đến", "cuộc gọi video đến", "cuộc gọi video từ", "cuộc gọi từ", "cuộc gọi zalo", "mời tham gia cuộc gọi"];
+    const CALLS_A: &[&str] = &["đang gọi", "gọi cho bạn", "cuộc gọi đến", "cuộc gọi thoại", "cuộc gọi video", "cuộc gọi từ", "cuộc gọi zalo", "mời tham gia cuộc gọi"];
     const CALLS_B: &[&str] = &["is calling", "calling you", "incoming call", "incoming video", "incoming audio", "incoming voice", "video call from", "audio call from", "voice call from"];
-    const CALLS_C: &[&str] = &["zalo call", "eingehender anruf", "appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida", "входящий вызов"];
-    const CALLS_D: &[&str] = &["着信", "수신 전화", "来电", "來電"];
+    const CALLS_C: &[&str] = &["video chat from", "zalo call", "eingehender anruf", "appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida"];
+    const CALLS_D: &[&str] = &["входящий вызов", "着信", "수신 전화", "来电", "來電"];
     CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).any(|&w| combined.contains(w))
+}
+
+/// Whether `exe` belongs to a desktop calling/chat app (Zalo, Messenger, Teams, WhatsApp, etc.).
+pub fn is_call_app(exe: &str) -> bool {
+    let e = exe.to_lowercase();
+    let name = e.rsplit(['\\', '/']).next().unwrap_or("");
+    const APPS: &[&str] = &["zalo", "messenger", "whatsapp", "telegram", "discord", "teams", "viber", "zoom", "skype", "phoneexperiencehost", "facetime", "line", "kakaotalk", "wechat"];
+    APPS.iter().any(|&a| name.contains(a))
 }
 
 /// Whether a visible window (a chat app's call popup or a browser tab with Messenger/Facebook/Zalo) is ringing.
@@ -102,8 +110,32 @@ pub fn is_call_window(title: &str, exe: &str) -> bool {
         const SERVICES: &[&str] = &["facebook", "messenger", "zalo", "whatsapp", "telegram", "discord", "teams", "meet", "zoom", "slack", "viber", "skype", "google voice"];
         return SERVICES.iter().any(|&s| t.contains(s));
     }
-    const APPS: &[&str] = &["zalo", "messenger", "whatsapp", "telegram", "discord", "teams", "viber", "zoom", "skype", "phoneexperiencehost", "facetime", "line", "kakaotalk", "wechat"];
-    APPS.iter().any(|&a| name.contains(a))
+    is_call_app(exe)
+}
+
+/// Extract `(caller, subtitle)` from UI text elements inside a frameless call popup (e.g. Zalo PC).
+pub fn extract_call_from_texts(texts: &[String]) -> Option<(String, String)> {
+    let call_line = texts.iter().find(|s| is_call_text(s, ""))?;
+    let mut sub = call_line.trim();
+    for prefix in ["Zalo:", "Zalo -", "Messenger:", "Facebook:", "WhatsApp:", "Telegram:", "Viber:", "Teams:"] {
+        if sub.len() >= prefix.len() && sub.is_char_boundary(prefix.len()) && sub[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            sub = sub[prefix.len()..].trim();
+        }
+    }
+    const NOISE_A: &[&str] = &["zalo", "zalo pc", "zalopc", "zalo call", "messenger", "facebook", "whatsapp", "telegram", "discord", "teams", "viber", "zoom", "skype"];
+    const NOISE_B: &[&str] = &["trả lời", "chấp nhận", "nghe máy", "từ chối", "kết thúc", "đóng", "tắt", "hủy", "bỏ qua", "tắt tiếng", "tắt mic", "thu nhỏ", "phóng to"];
+    const NOISE_C: &[&str] = &["answer", "accept", "decline", "reject", "dismiss", "close", "cancel", "end", "mute", "video", "audio", "call", "calling", "ringing", "minimize", "maximize"];
+    let is_noise = |s: &str| {
+        let low = s.to_lowercase();
+        NOISE_A.iter().chain(NOISE_B).chain(NOISE_C).any(|&n| low == n)
+    };
+    let caller = texts
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty() && *s != call_line.trim() && s.chars().count() <= 80 && s.chars().any(char::is_alphanumeric) && !is_noise(s))
+        .unwrap_or("")
+        .to_string();
+    Some((caller, sub.to_string()))
 }
 
 /// Best caller label extracted from a call window title (stripping browser suffixes like `- Google Chrome`).
@@ -265,6 +297,8 @@ mod tests {
         assert!(is_call_window("Zalo Call", r"C:\Users\me\AppData\Local\Programs\Zalo\Zalo.exe"));
         assert!(!is_call_window("Incoming call prank - YouTube - Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
         assert_eq!(call_caller("Nguyễn Văn A đang gọi... | Facebook - Google Chrome"), "Nguyễn Văn A đang gọi...");
+        let zalo_dom: Vec<String> = ["×", "Ntn", "Zalo: Cuộc gọi thoại đến", "Từ chối", "Trả lời"].into_iter().map(String::from).collect();
+        assert_eq!(extract_call_from_texts(&zalo_dom), Some(("Ntn".into(), "Cuộc gọi thoại đến".into())));
     }
 
     #[test]
