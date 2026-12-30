@@ -252,6 +252,8 @@ pub struct App {
     backdrop_stage: BackdropStage,
     /// Last call window (`hwnd:title`) the user already opened or dismissed, so it does not re-trigger.
     pub call_seen: Option<String>,
+    /// Consecutive polls without seeing an active call window (tolerates blinking browser tab titles).
+    call_misses: u8,
     quit: bool,
 }
 
@@ -352,6 +354,7 @@ impl App {
             pins_were: vec![],
             backdrop_stage: BackdropStage::Idle,
             call_seen: None,
+            call_misses: 0,
             quit: false,
         };
         a.tidy();
@@ -1904,8 +1907,10 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
-                // If the notification behind an active call disappeared, clear the call pill too.
-                if self.st.call.as_ref().and_then(|c| c.note_id).is_some_and(|id| !self.st.notes.iter().any(|n| n.id == id)) {
+                // If the notification behind a native app call disappeared, clear the call pill too.
+                // Browser web notifications auto-hide after ~5 s while the call is still ringing, so keep them.
+                let note_gone = |c: &IncomingCall| c.note_id.is_some_and(|id| !self.st.notes.iter().any(|n| n.id == id));
+                if self.st.call.as_ref().is_some_and(|c| note_gone(c) && !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe)) {
                     self.st.call = None;
                     self.dirty |= topic::PILL;
                 }
@@ -1940,6 +1945,10 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(|c| c.aumid == n.aumid || c.aumid.is_empty()) {
+            self.st.call = None;
+            self.dirty |= topic::PILL;
+        }
         if self.st.cfg.alerts.calls && !self.quiet() && (n.call || smooth_core::toast::is_call_text(&n.title, &n.body)) {
             let caller = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
             let detail = n.body.replace('\n', " · ");
@@ -1992,6 +2001,7 @@ impl App {
         }
         match wins::active_call() {
             Some(w) => {
+                self.call_misses = 0;
                 let key = format!("{}:{}", w.hwnd, w.title);
                 if self.call_seen.as_deref() == Some(key.as_str()) {
                     return;
@@ -2037,10 +2047,17 @@ impl App {
                 self.dirty |= topic::PILL;
             }
             None => {
-                self.call_seen = None;
-                if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some() && c.note_id.is_none()) {
-                    self.st.call = None;
-                    self.dirty |= topic::PILL;
+                self.call_misses = self.call_misses.saturating_add(1);
+                let limit = match &self.st.call {
+                    Some(c) if smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) => 6,
+                    _ => 2,
+                };
+                if self.call_misses >= limit {
+                    self.call_seen = None;
+                    if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some() && c.note_id.is_none()) {
+                        self.st.call = None;
+                        self.dirty |= topic::PILL;
+                    }
                 }
             }
         }
