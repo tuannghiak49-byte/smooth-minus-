@@ -389,14 +389,8 @@ impl<'a> Painter<'a> {
         self.fill(rect(body.right() + cap_gap, a.cy() - cap_h / 2.0, cap_w, cap_h), cap_w / 2.0, frame);
         if charging {
             let cx = body.cx();
-            let pts = [
-                (cx + 0.7 * k, by - 2.2 * k),
-                (cx - 2.7 * k, by + 3.2 * k),
-                (cx - 0.1 * k, by + 3.2 * k),
-                (cx - 0.8 * k, by + 7.8 * k),
-                (cx + 2.7 * k, by + 2.3 * k),
-                (cx + 0.1 * k, by + 2.3 * k),
-            ];
+            let pts =
+                [(cx + 0.7 * k, by - 2.2 * k), (cx - 2.7 * k, by + 3.2 * k), (cx - 0.1 * k, by + 3.2 * k), (cx - 0.8 * k, by + 7.8 * k), (cx + 2.7 * k, by + 2.3 * k), (cx + 0.1 * k, by + 2.3 * k)];
             let bolt = self.path(|s| unsafe {
                 s.BeginFigure(v2(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_FILLED);
                 for &(px, py) in &pts[1..] {
