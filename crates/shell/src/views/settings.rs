@@ -106,6 +106,9 @@ impl List<'_, '_, '_> {
         }
         let c = self.ui.c;
         self.ui.p.fill(r, ROW_RADIUS, c.card);
+        if c.card_rim.a > 0.0 {
+            self.ui.p.stroke(r, ROW_RADIUS, 1.0, c.card_rim);
+        }
         let q = r.inset(ROW_PAD, 0.0);
         let w = q.w - ctl - 14.0;
         if sub.is_empty() {
@@ -229,9 +232,26 @@ fn rows(l: &mut List, p: Page) {
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            l.pick(
+                local("Glass style"),
+                local("Transparency, refractive edge and specular highlight"),
+                picks!(cfg.look.finish, look.finish; local("Liquid") => GlassFinish::Liquid, local("Frosted") => GlassFinish::Frosted, local("Classic") => GlassFinish::Classic),
+            );
+            let tint = ((cfg.look.tint - 0.3) / 0.65).clamp(0.0, 1.0);
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
-                let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+                let r = rect(q.right() - 220.0, q.cy() - 15.0, 166.0, 30.0);
+                l.ui.slider(r, tint, None, tr("Tint"), Slide::Tint);
+                let color = l.ui.c.text;
+                l.ui.right(&smooth_core::i18n::percent((tint * 100.0).round() as u32), rect(q.right() - 48.0, q.y, 48.0, q.h), 12.5, 400, color);
+            }
+            if cfg.look.finish != GlassFinish::Classic {
+                let (name, sub) = (local("Specular"), local("How bright the glass highlight and edge are"));
+                if let Some(q) = l.row(name, sub, 230.0) {
+                    let r = rect(q.right() - 220.0, q.cy() - 15.0, 166.0, 30.0);
+                    l.ui.slider(r, cfg.look.sheen, None, name, Slide::Sheen);
+                    let color = l.ui.c.text;
+                    l.ui.right(&smooth_core::i18n::percent((cfg.look.sheen * 100.0).round() as u32), rect(q.right() - 48.0, q.y, 48.0, q.h), 12.5, 400, color);
+                }
             }
             let (name, sub) = (local("Shadow"), local("How strong the drop shadow is"));
             if let Some(q) = l.row(name, sub, 230.0) {
