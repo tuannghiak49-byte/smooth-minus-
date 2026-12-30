@@ -223,6 +223,9 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn card(&self, r: Rect) {
         self.p.fill(r, 16.0, self.c.card);
+        if self.c.card_rim.a > 0.0 {
+            self.p.stroke(r, 16.0, 1.0, self.c.card_rim);
+        }
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {

@@ -400,6 +400,11 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
     }
     p.fill_gradient(r, radius, &[(0.0, st.pal.tint.0), (1.0, st.pal.tint.1)], false);
+    let k = st.cfg.look.sheen.clamp(0.0, 1.0);
+    if st.cfg.look.finish != smooth_core::config::GlassFinish::Classic && k > 0.005 {
+        let top = Color::WHITE.alpha((if st.pal.dark { 0.22 } else { 0.50 }) * k);
+        p.fill_gradient(r, radius, &[(0.0, top), (0.32, Color::WHITE.alpha(0.0)), (1.0, Color::WHITE.alpha(0.0))], false);
+    }
     p.stroke(r, radius, 1.0, st.pal.rim);
 }
 
@@ -518,7 +523,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = Palette::with_glass(dark, st.accent, st.cfg.look.tint, st.cfg.look.finish, st.cfg.look.sheen);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),

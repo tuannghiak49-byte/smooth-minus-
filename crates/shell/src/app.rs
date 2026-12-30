@@ -516,7 +516,7 @@ impl App {
         }
         let devices = widget == Some(Island::Devices) || bar && self.st.cfg.bar.order.contains(&Island::Devices);
         if devices && !self.waiting(Tick::Devices) {
-            self.after(Tick::Devices, if widget == Some(Island::Devices) { 10_000 } else { 30_000 });
+            self.after(Tick::Devices, if widget == Some(Island::Devices) { 5_000 } else { 15_000 });
         } else if !devices {
             self.cancel(Tick::Devices);
         }
@@ -669,7 +669,7 @@ impl App {
                 let open = self.panel() == Some(&What::Widget(Island::Devices));
                 if open || self.st.cfg.bar.order.contains(&Island::Devices) {
                     let _ = self.to.net.send(net::Cmd::Devices);
-                    self.after(Tick::Devices, if open { 10_000 } else { 30_000 });
+                    self.after(Tick::Devices, if open { 5_000 } else { 15_000 });
                 }
             }
             Tick::Weather => {
@@ -1219,7 +1219,7 @@ impl App {
             },
             reduced: !sys.animations,
         };
-        self.st.pal = Palette::new(dark, accent, cfg.look.tint);
+        self.st.pal = Palette::with_glass(dark, accent, cfg.look.tint, cfg.look.finish, cfg.look.sheen);
     }
     /// Without transparency in Windows there is nothing to blur.
     fn solid(&self) -> bool {
