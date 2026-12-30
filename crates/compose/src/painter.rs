@@ -366,6 +366,77 @@ impl<'a> Painter<'a> {
         self.arc(x, y, radius, width, 0.0, 1.0, track);
         self.arc(x, y, radius, width, 0.0, value.clamp(0.0, 1.0), col);
     }
+    /// Modern Windows 11 battery icon: wider rounded shell, smooth percentage fill, and cutout charging/plug badge.
+    #[allow(clippy::too_many_arguments)]
+    pub fn battery(&self, a: Rect, percent: u8, charging: bool, plugged: bool, frame: Color, fill: Color) {
+        if !self.sees(a) {
+            return;
+        }
+        let k = (a.w / 22.0).clamp(0.8, 1.25);
+        let (bw, bh) = (18.8 * k, 10.8 * k);
+        let (cap_gap, cap_w, cap_h) = (0.6 * k, 1.5 * k, 4.4 * k);
+        let total_w = bw + cap_gap + cap_w;
+        let (bx, by) = (a.cx() - total_w / 2.0, a.cy() - bh / 2.0);
+        let body = rect(bx, by, bw, bh);
+        let pad = 2.25 * k;
+        let iw = (bw - pad * 2.0).max(0.0);
+        let ih = (bh - pad * 2.0).max(0.0);
+        if percent > 0 && iw > 0.0 && ih > 0.0 {
+            let fw = (iw * (percent.min(100) as f32 / 100.0)).max(1.7 * k).min(iw);
+            self.fill(rect(bx + pad, by + pad, fw, ih), 1.2 * k, fill);
+        }
+        self.stroke(body, 2.8 * k, 1.35 * k, frame);
+        self.fill(rect(body.right() + cap_gap, a.cy() - cap_h / 2.0, cap_w, cap_h), cap_w / 2.0, frame);
+        if charging {
+            let cx = body.cx();
+            let pts = [
+                (cx + 0.7 * k, by - 2.2 * k),
+                (cx - 2.7 * k, by + 3.2 * k),
+                (cx - 0.1 * k, by + 3.2 * k),
+                (cx - 0.8 * k, by + 7.8 * k),
+                (cx + 2.7 * k, by + 2.3 * k),
+                (cx + 0.1 * k, by + 2.3 * k),
+            ];
+            let bolt = self.path(|s| unsafe {
+                s.BeginFigure(v2(pts[0].0, pts[0].1), D2D1_FIGURE_BEGIN_FILLED);
+                for &(px, py) in &pts[1..] {
+                    s.AddLine(v2(px, py));
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            });
+            if let (Some(g), Some(clear), Some(b)) = (bolt, self.brush(Color::BLACK.alpha(0.0)), self.brush(frame)) {
+                unsafe {
+                    self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+                    self.dc.DrawGeometry(&g, &clear, 2.1 * k, &self.gfx.shared.round);
+                    self.dc.FillGeometry(&g, &clear, None);
+                    self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+                    self.dc.FillGeometry(&g, &b, None);
+                }
+            }
+        } else if plugged {
+            let cx = body.cx();
+            let lp = rect(cx - 1.75 * k, by - 2.5 * k, 1.05 * k, 2.2 * k);
+            let rp = rect(cx + 0.7 * k, by - 2.5 * k, 1.05 * k, 2.2 * k);
+            let head = rect(cx - 2.7 * k, by - 0.7 * k, 5.4 * k, 3.6 * k);
+            let stem = rect(cx - 0.75 * k, by + 2.6 * k, 1.5 * k, 2.2 * k);
+            if let Some(cb) = self.brush(Color::BLACK.alpha(0.0)) {
+                let p = 0.95 * k;
+                let cuts = [(lp.inset(-p, -p), 1.0 * k), (rp.inset(-p, -p), 1.0 * k), (head.inset(-p, -p), 2.2 * k), (stem.inset(-p, -p), 1.2 * k)];
+                unsafe {
+                    self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+                    for (q, rad) in cuts {
+                        let rad = rad.min(q.w / 2.0).min(q.h / 2.0);
+                        self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(q), radiusX: rad, radiusY: rad }, &cb);
+                    }
+                    self.dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+                }
+            }
+            self.fill(lp, 0.5 * k, frame);
+            self.fill(rp, 0.5 * k, frame);
+            self.fill(head, 1.4 * k, frame);
+            self.fill(stem, 0.7 * k, frame);
+        }
+    }
     /// A smooth line through `values` (0..=1, left to right), optionally with a soft fill below.
     pub fn chart(&self, a: Rect, values: &[f32], width: f32, col: Color, fill: bool) {
         if values.len() < 2 {
