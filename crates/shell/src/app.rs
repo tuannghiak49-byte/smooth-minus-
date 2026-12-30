@@ -2007,7 +2007,11 @@ impl App {
                     w.caller
                 } else {
                     let c = smooth_core::toast::call_caller(&w.title);
-                    if c.is_empty() { app_name.clone() } else { c }
+                    if c.is_empty() {
+                        app_name.clone()
+                    } else {
+                        c
+                    }
                 };
                 let base_sub = if w.sub.is_empty() { smooth_core::i18n::local("Incoming call").to_string() } else { w.sub };
                 let sub = if app_name.is_empty() || app_name.eq_ignore_ascii_case(&caller) || base_sub.to_lowercase().contains(&app_name.to_lowercase()) {
@@ -2029,18 +2033,7 @@ impl App {
                         return;
                     }
                 }
-                self.st.call = Some(IncomingCall {
-                    note_id: None,
-                    hwnd: Some(w.hwnd),
-                    app: app_name,
-                    aumid: w.aumid,
-                    exe: w.exe,
-                    caller,
-                    sub,
-                    face: None,
-                    link: None,
-                    until: Instant::now() + CALL,
-                });
+                self.st.call = Some(IncomingCall { note_id: None, hwnd: Some(w.hwnd), app: app_name, aumid: w.aumid, exe: w.exe, caller, sub, face: None, link: None, until: Instant::now() + CALL });
                 self.dirty |= topic::PILL;
             }
             None => {
