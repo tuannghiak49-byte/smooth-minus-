@@ -221,6 +221,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
                 match mode {
+                    "call" => {
+                        st.call = Some(IncomingCall {
+                            note_id: None,
+                            hwnd: None,
+                            app: "Zalo".into(),
+                            aumid: String::new(),
+                            exe: String::new(),
+                            caller: "Olek Kowal".into(),
+                            sub: "Incoming call · Zalo".into(),
+                            face: None,
+                            link: None,
+                            until: soon,
+                        });
+                    }
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
@@ -635,6 +649,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        call: false,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

@@ -90,6 +90,13 @@ pub enum Tick {
     TrayMenu,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackdropStage {
+    Idle,
+    Flush,
+    Restore,
+}
+
 struct TrayMenu {
     window: isize,
     pid: u32,
@@ -101,6 +108,8 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long an incoming call notification stays in the pill before timing out.
+const CALL: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -239,8 +248,10 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
-    /// One follow-up live-backdrop flush for slower minimize animations (e.g. heavy GPU apps).
-    backdrop_again: bool,
+    /// Two-phase DWM host-backdrop reset state after a window minimizes or hides.
+    backdrop_stage: BackdropStage,
+    /// Last call window (`hwnd:title`) the user already opened or dismissed, so it does not re-trigger.
+    pub call_seen: Option<String>,
     quit: bool,
 }
 
@@ -339,7 +350,8 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
-            backdrop_again: false,
+            backdrop_stage: BackdropStage::Idle,
+            call_seen: None,
             quit: false,
         };
         a.tidy();
@@ -537,7 +549,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.call.as_ref().map(|c| c.until), self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -594,6 +606,9 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
+                if self.st.call.as_ref().is_some_and(|c| c.until <= now) {
+                    self.st.call = None;
+                }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
                 }
@@ -624,6 +639,7 @@ impl App {
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
+                self.check_call_window();
                 self.after(Tick::Look, 2000);
             }
             Tick::Cover => taskbar::cover_again(),
@@ -723,15 +739,22 @@ impl App {
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
             Tick::Backdrop => {
-                if !self.solid() && !self.wallpaper_glass() && self.visible && !self.game {
-                    for s in &self.screens {
-                        s.refresh_backdrop(&self.st);
+                let live = !self.solid() && !self.wallpaper_glass() && self.visible && !self.game;
+                match self.backdrop_stage {
+                    BackdropStage::Flush if live => {
+                        for s in &self.screens {
+                            s.detach_backdrop(&self.st);
+                        }
+                        self.backdrop_stage = BackdropStage::Restore;
+                        self.later(Tick::Backdrop, 40);
                     }
-                    if std::mem::take(&mut self.backdrop_again) {
-                        self.after(Tick::Backdrop, 340);
+                    BackdropStage::Restore => {
+                        self.backdrop_stage = BackdropStage::Idle;
+                        for s in &self.screens {
+                            s.restore_backdrop(&self.st);
+                        }
                     }
-                } else {
-                    self.backdrop_again = false;
+                    _ => self.backdrop_stage = BackdropStage::Idle,
                 }
             }
             Tick::Display => self.rebuild(),
@@ -1026,9 +1049,7 @@ impl App {
             }
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
-                if self.game {
-                    self.after(Tick::Windows, 40);
-                }
+                self.after(Tick::Windows, 40);
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
             Msg::Windows(wins::Change::Bubble(h)) => {
@@ -1248,14 +1269,16 @@ impl App {
     fn wallpaper_glass(&self) -> bool {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
-    /// Schedule a live-backdrop refresh once Windows finishes a minimize/hide animation.
+    /// Schedule a two-phase DWM host-backdrop reset once Windows finishes a minimize/hide animation.
     fn refresh_backdrop_soon(&mut self) {
-        if !self.solid() && !self.wallpaper_glass() && self.visible && !self.game {
-            self.backdrop_again = true;
-            self.later(Tick::Backdrop, 360);
+        if !self.solid() && !self.wallpaper_glass() && self.visible && !self.game && self.backdrop_stage != BackdropStage::Restore {
+            self.backdrop_stage = BackdropStage::Flush;
+            self.later(Tick::Backdrop, 420);
         }
     }
     pub fn restyle(&mut self) {
+        self.backdrop_stage = BackdropStage::Idle;
+        self.cancel(Tick::Backdrop);
         let solid = self.solid();
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
@@ -1485,6 +1508,7 @@ impl App {
             self.refresh_backdrop_soon();
         }
         self.activated();
+        self.check_call_window();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
             self.close(!self.soft);
@@ -1595,8 +1619,9 @@ impl App {
         let secs = Duration::from_secs(st.cfg.alerts.seconds as u64);
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
+        let call = st.call.as_ref().is_some_and(|c| c.until > now);
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (call || shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1878,9 +1903,16 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
+                // If the notification behind an active call disappeared, clear the call pill too.
+                if self.st.call.as_ref().and_then(|c| c.note_id).is_some_and(|id| !self.st.notes.iter().any(|n| n.id == id)) {
+                    self.st.call = None;
+                    self.dirty |= topic::PILL;
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
-                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                let call_face = self.st.call.as_ref().and_then(|c| c.face.as_ref().map(|f| f.path.as_str()));
+                let keep = |p: &str| call_face == Some(p) || notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p));
+                self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(keep));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
@@ -1907,6 +1939,33 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
+        if self.st.cfg.alerts.calls && !self.quiet() && (n.call || smooth_core::toast::is_call_text(&n.title, &n.body)) {
+            let caller = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
+            let detail = n.body.replace('\n', " · ");
+            let label = smooth_core::i18n::local("Incoming call");
+            let sub = if !detail.is_empty() && detail != caller {
+                detail
+            } else if !n.app.is_empty() && !n.app.eq_ignore_ascii_case(&caller) {
+                format!("{label} · {}", n.app)
+            } else {
+                label.into()
+            };
+            let matched_win = wins::active_call().filter(|w| !n.aumid.is_empty() && w.aumid == n.aumid);
+            self.st.call = Some(IncomingCall {
+                note_id: (n.id != 0).then_some(n.id),
+                hwnd: matched_win.as_ref().map(|w| w.hwnd),
+                app: n.app,
+                aumid: n.aumid,
+                exe: matched_win.map_or(String::new(), |w| w.exe),
+                caller,
+                sub,
+                face: n.face,
+                link: n.link,
+                until: Instant::now() + CALL,
+            });
+            self.dirty |= topic::PILL | topic::NOTES;
+            return;
+        }
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
@@ -1921,9 +1980,71 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
+    /// Poll visible call popups (Zalo PC, ringing Messenger/Facebook browser tabs) and keep the pill synced.
+    fn check_call_window(&mut self) {
+        if !self.st.cfg.alerts.calls || self.quiet() {
+            if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some()) {
+                self.st.call = None;
+                self.dirty |= topic::PILL;
+            }
+            return;
+        }
+        match wins::active_call() {
+            Some(w) => {
+                let key = format!("{}:{}", w.hwnd, w.title);
+                if self.call_seen.as_deref() == Some(key.as_str()) {
+                    return;
+                }
+                let caller = smooth_core::toast::call_caller(&w.title);
+                if let Some(cur) = &mut self.st.call {
+                    if cur.hwnd == Some(w.hwnd) && cur.caller == caller {
+                        cur.until = Instant::now() + CALL;
+                        return;
+                    }
+                    if cur.note_id.is_some() && cur.hwnd.is_none() && (cur.aumid == w.aumid || !w.exe.is_empty() && cur.exe.eq_ignore_ascii_case(&w.exe)) {
+                        cur.hwnd = Some(w.hwnd);
+                        if cur.exe.is_empty() {
+                            cur.exe = w.exe;
+                        }
+                        cur.until = Instant::now() + CALL;
+                        return;
+                    }
+                }
+                let app_id = {
+                    let apps: Vec<(&str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+                    let own = smooth_core::tasks::own_shortcut(&w.aumid, &self.st.shortcuts, &apps).map(str::to_string);
+                    let matched = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| self.st.apps[i].id.clone());
+                    own.or_else(matched).unwrap_or_else(|| w.exe.clone())
+                };
+                let app_name = if app_id.is_empty() { util::file_stem(&w.exe) } else { self.st.app_name(&app_id) };
+                let label = smooth_core::i18n::local("Incoming call");
+                let sub = if app_name.is_empty() || app_name.eq_ignore_ascii_case(&caller) { label.into() } else { format!("{label} · {app_name}") };
+                self.st.call = Some(IncomingCall {
+                    note_id: None,
+                    hwnd: Some(w.hwnd),
+                    app: app_name,
+                    aumid: w.aumid,
+                    exe: w.exe,
+                    caller: if caller.is_empty() { w.title } else { caller },
+                    sub,
+                    face: None,
+                    link: None,
+                    until: Instant::now() + CALL,
+                });
+                self.dirty |= topic::PILL;
+            }
+            None => {
+                self.call_seen = None;
+                if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some() && c.note_id.is_none()) {
+                    self.st.call = None;
+                    self.dirty |= topic::PILL;
+                }
+            }
+        }
+    }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, call: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2009,7 +2130,8 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    let call = smooth_core::toast::is_call_text(&title, &body);
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, call });
                 }
             }
         }
@@ -2196,6 +2318,9 @@ impl App {
         }
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
+        }
+        if !now.alerts.calls && self.st.call.is_some() {
+            self.st.call = None;
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;

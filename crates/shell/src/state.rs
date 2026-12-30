@@ -197,6 +197,8 @@ pub enum Act {
     Agent(String),
     NoteDismiss(u32),
     NotesClear,
+    CallOpen,
+    CallDismiss,
     CopyCode,
     Day(Date),
     Month,
@@ -271,6 +273,21 @@ impl Timer {
     }
 }
 
+/// An active incoming call shown in the pill (from Zalo, Messenger web, or a call toast).
+#[derive(Clone, Debug, PartialEq)]
+pub struct IncomingCall {
+    pub note_id: Option<u32>,
+    pub hwnd: Option<isize>,
+    pub app: String,
+    pub aumid: String,
+    pub exe: String,
+    pub caller: String,
+    pub sub: String,
+    pub face: Option<smooth_core::toast::Face>,
+    pub link: Option<String>,
+    pub until: Instant,
+}
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -340,6 +357,7 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
+    Call,
     Toast,
     Shot,
     Code,
@@ -395,6 +413,7 @@ pub struct State {
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
+    pub call: Option<IncomingCall>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -485,6 +504,7 @@ impl State {
             top: vec![],
             notes: vec![],
             notes_denied: false,
+            call: None,
             toast: None,
             code: None,
             shot: None,
@@ -559,6 +579,31 @@ impl State {
             }
         }
     }
+    /// The app id behind an incoming call, for its icon and for bringing it forward.
+    pub fn call_sender(&self, c: &IncomingCall) -> String {
+        if !c.aumid.is_empty() || !c.exe.is_empty() {
+            let apps: Vec<(&str, &str)> = self.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+            if let Some(id) = smooth_core::tasks::own_shortcut(&c.aumid, &self.shortcuts, &apps) {
+                return id.to_string();
+            }
+            if let Some(i) = smooth_core::tasks::match_app(&c.aumid, &c.exe, &apps) {
+                return self.apps[i].id.clone();
+            }
+        }
+        let id = &c.aumid;
+        let under = |a: &str| id.strip_prefix(a).is_some_and(|r| r.starts_with('.'));
+        let by_id = self.apps.iter().find(|a| !id.is_empty() && a.id == *id);
+        let by_prefix = || self.apps.iter().filter(|a| !id.is_empty() && under(&a.id)).max_by_key(|a| a.id.len());
+        let by_name = || self.apps.iter().find(|a| !c.app.is_empty() && a.name.eq_ignore_ascii_case(&c.app));
+        if let Some(a) = by_id.or_else(by_prefix).or_else(by_name) {
+            return a.id.clone();
+        }
+        if !c.exe.is_empty() {
+            c.exe.clone()
+        } else {
+            c.aumid.clone()
+        }
+    }
     /// The app behind a notification. Some programs send theirs under a name of their own.
     pub fn sender(&self, n: &os::notify::Note) -> String {
         let (id, name) = (&n.aumid, &n.app);
@@ -606,6 +651,8 @@ impl State {
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
+        } else if self.call.as_ref().is_some_and(|c| c.until > now) {
+            Pill::Call
         } else if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
