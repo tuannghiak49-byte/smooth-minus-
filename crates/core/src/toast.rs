@@ -76,17 +76,34 @@ fn call_ended(lower: &str) -> bool {
     IGNORED_A.iter().chain(IGNORED_B).any(|&w| lower.contains(w))
 }
 
+/// Whether notification text indicates a call has ended or been missed (used to clear an active web call pill).
+pub fn is_call_ended_text(title: &str, body: &str) -> bool {
+    let combined = format!("{title} {body}").to_lowercase();
+    if !call_ended(&combined) {
+        return false;
+    }
+    const WORDS: &[&str] = &["gọi", "call", "anruf", "appel", "llamada", "chiamata", "połączenie", "chamada", "вызов", "通話", "着信", "통화", "전화", "通话", "来电", "來電"];
+    WORDS.iter().any(|&w| combined.contains(w))
+}
+
 /// Whether notification text (from Zalo, Messenger web, Teams, WhatsApp, etc.) describes an active incoming call.
 pub fn is_call_text(title: &str, body: &str) -> bool {
     let combined = format!("{title} {body}").to_lowercase();
     if combined.trim().is_empty() || call_ended(&combined) {
         return false;
     }
-    const CALLS_A: &[&str] = &["đang gọi", "gọi cho bạn", "cuộc gọi đến", "cuộc gọi thoại", "cuộc gọi video", "cuộc gọi từ", "cuộc gọi zalo", "mời tham gia cuộc gọi"];
-    const CALLS_B: &[&str] = &["is calling", "calling you", "incoming call", "incoming video", "incoming audio", "incoming voice", "video call from", "audio call from", "voice call from"];
-    const CALLS_C: &[&str] = &["video chat from", "zalo call", "eingehender anruf", "appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida"];
-    const CALLS_D: &[&str] = &["входящий вызов", "着信", "수신 전화", "来电", "來電"];
+    const CALLS_A: &[&str] = &["đang gọi", "gọi cho bạn", "cuộc gọi đến", "cuộc gọi thoại", "cuộc gọi video", "cuộc gọi âm thanh", "cuộc gọi từ", "cuộc gọi zalo"];
+    const CALLS_B: &[&str] = &["bắt đầu cuộc gọi", "mời tham gia cuộc gọi", "is calling", "calling you", "calling...", "calling…", "incoming call", "incoming video", "incoming audio"];
+    const CALLS_C: &[&str] = &["incoming voice", "video call from", "audio call from", "voice call from", "video chat from", "audio chat from", "zalo call", "eingehender anruf"];
+    const CALLS_D: &[&str] = &["appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida", "входящий вызов", "着信", "수신 전화", "来电", "來電"];
     CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).any(|&w| combined.contains(w))
+}
+
+/// Whether the sender belongs to a web browser (Chrome, Edge, Brave, Firefox, Cốc Cốc, etc.).
+pub fn is_browser_app(aumid: &str, app: &str, exe: &str) -> bool {
+    let s = format!("{aumid} {app} {exe}").to_lowercase();
+    const BROWSERS: &[&str] = &["msedge", "microsoft edge", "chrome", "brave", "firefox", "opera", "vivaldi", "cốc cốc", "coccoc", "browser.exe", "arc.exe"];
+    BROWSERS.iter().any(|&b| s.contains(b))
 }
 
 /// Whether `exe` belongs to a desktop calling/chat app (Zalo, Messenger, Teams, WhatsApp, etc.).
@@ -295,6 +312,11 @@ mod tests {
         assert_eq!(call_caller("Nguyễn Văn A đang gọi... | Facebook - Google Chrome"), "Nguyễn Văn A đang gọi...");
         let zalo_dom: Vec<String> = ["×", "Ntn", "Zalo: Cuộc gọi thoại đến", "Từ chối", "Trả lời"].into_iter().map(String::from).collect();
         assert_eq!(extract_call_from_texts(&zalo_dom), Some(("Ntn".into(), "Cuộc gọi thoại đến".into())));
+        assert!(is_call_ended_text("Messenger", "Cuộc gọi nhỡ từ Minh"));
+        assert!(is_call_ended_text("Facebook", "You missed a call from John"));
+        assert!(!is_call_ended_text("Messenger", "Minh đang gọi cho bạn"));
+        assert!(is_browser_app("MSEdge", "Microsoft Edge", ""));
+        assert!(!is_browser_app("Zalo", "Zalo", r"C:\Users\me\AppData\Local\Programs\Zalo\Zalo.exe"));
     }
 
     #[test]
