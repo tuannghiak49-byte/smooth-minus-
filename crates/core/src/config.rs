@@ -272,6 +272,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// Show incoming calls from Zalo, Messenger web and other apps in the pill.
+    pub calls: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -391,7 +393,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, calls: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -456,7 +458,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes
+        self.home.notifications || self.alerts.in_pill || self.alerts.calls || self.alerts.codes
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -519,6 +521,7 @@ mod tests {
         c.general.date = DateFormat::Full;
         c.look.finish = GlassFinish::Frosted;
         c.look.sheen = 0.6;
+        c.alerts.calls = false;
         c.bar.order.push(Island::Devices);
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);

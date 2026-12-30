@@ -61,6 +61,64 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// Whether the Windows toast XML declares an incoming call (`scenario="incomingCall"`).
+pub fn incoming_call(xml: &str) -> bool {
+    let Some(i) = xml.find("<toast") else { return false };
+    let rest = &xml[i + 6..];
+    let Some(end) = end_of_tag(rest) else { return false };
+    let tag = &rest[..end];
+    tag.starts_with(char::is_whitespace) && attr(tag, "scenario").is_some_and(|s| s.eq_ignore_ascii_case("incomingCall"))
+}
+
+fn call_ended(lower: &str) -> bool {
+    const IGNORED_A: &[&str] = &["missed", "nhỡ", "ended", "kết thúc", "declined", "từ chối", "canceled", "cancelled", "đã hủy", "hủy bỏ"];
+    const IGNORED_B: &[&str] = &["voicemail", "thư thoại", "no answer", "không trả lời", "called you", "đã gọi"];
+    IGNORED_A.iter().chain(IGNORED_B).any(|&w| lower.contains(w))
+}
+
+/// Whether notification text (from Zalo, Messenger web, Teams, WhatsApp, etc.) describes an active incoming call.
+pub fn is_call_text(title: &str, body: &str) -> bool {
+    let combined = format!("{title} {body}").to_lowercase();
+    if combined.trim().is_empty() || call_ended(&combined) {
+        return false;
+    }
+    const CALLS_A: &[&str] = &["đang gọi", "cuộc gọi đến", "cuộc gọi thoại đến", "cuộc gọi video đến", "cuộc gọi video từ", "cuộc gọi từ", "cuộc gọi zalo", "mời tham gia cuộc gọi"];
+    const CALLS_B: &[&str] = &["is calling", "calling you", "incoming call", "incoming video", "incoming audio", "incoming voice", "video call from", "audio call from", "voice call from"];
+    const CALLS_C: &[&str] = &["zalo call", "eingehender anruf", "appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida", "входящий вызов"];
+    const CALLS_D: &[&str] = &["着信", "수신 전화", "来电", "來電"];
+    CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).any(|&w| combined.contains(w))
+}
+
+/// Whether a visible window (a chat app's call popup or a browser tab with Messenger/Facebook/Zalo) is ringing.
+pub fn is_call_window(title: &str, exe: &str) -> bool {
+    if !is_call_text(title, "") {
+        return false;
+    }
+    let e = exe.to_lowercase();
+    let name = e.rsplit(['\\', '/']).next().unwrap_or("");
+    const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "browser.exe", "vivaldi.exe", "arc.exe"];
+    if BROWSERS.contains(&name) {
+        let t = title.to_lowercase();
+        const SERVICES: &[&str] = &["facebook", "messenger", "zalo", "whatsapp", "telegram", "discord", "teams", "meet", "zoom", "slack", "viber", "skype", "google voice"];
+        return SERVICES.iter().any(|&s| t.contains(s));
+    }
+    const APPS: &[&str] = &["zalo", "messenger", "whatsapp", "telegram", "discord", "teams", "viber", "zoom", "skype", "phoneexperiencehost", "facetime", "line", "kakaotalk", "wechat"];
+    APPS.iter().any(|&a| name.contains(a))
+}
+
+/// Best caller label extracted from a call window title (stripping browser suffixes like `- Google Chrome`).
+pub fn call_caller(title: &str) -> String {
+    const SUFFIXES_A: &[&str] = &[" - Google Chrome", " - Microsoft Edge", " - Brave", " - Mozilla Firefox", " - Opera", " - Cốc Cốc", " — Mozilla Firefox"];
+    const SUFFIXES_B: &[&str] = &[" | Facebook", " | Messenger", " - Facebook", " - Messenger"];
+    let mut s = title.trim();
+    for &sep in SUFFIXES_A.iter().chain(SUFFIXES_B) {
+        if let Some(head) = s.strip_suffix(sep) {
+            s = head.trim();
+        }
+    }
+    s.to_string()
+}
+
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
 /// for the program that sent it.
 pub fn link(xml: &str) -> Option<String> {
@@ -193,6 +251,22 @@ mod tests {
             assert_eq!(link(x), None, "{x}");
         }
     }
+    #[test]
+    fn detects_incoming_calls_without_false_positives() {
+        assert!(incoming_call(r#"<toast scenario="incomingCall"><visual/></toast>"#));
+        assert!(!incoming_call(r#"<toast scenario="reminder"><visual/></toast>"#));
+        assert!(is_call_text("Nguyễn Văn A", "đang gọi cho bạn trên Messenger"));
+        assert!(is_call_text("Zalo", "Cuộc gọi video đến từ Minh"));
+        assert!(is_call_text("John Doe", "is calling you"));
+        assert!(!is_call_text("Nguyễn Văn A", "Cuộc gọi nhỡ"));
+        assert!(!is_call_text("Messenger", "You missed a call from John"));
+        assert!(!is_call_text("Zalo", "Minh đã gọi cho bạn"));
+        assert!(is_call_window("Nguyễn Văn A đang gọi... | Facebook - Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(is_call_window("Zalo Call", r"C:\Users\me\AppData\Local\Programs\Zalo\Zalo.exe"));
+        assert!(!is_call_window("Incoming call prank - YouTube - Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert_eq!(call_caller("Nguyễn Văn A đang gọi... | Facebook - Google Chrome"), "Nguyễn Văn A đang gọi...");
+    }
+
     #[test]
     fn leaves_the_rest_alone() {
         for x in [
