@@ -5,7 +5,7 @@
 use crate::effect::Effect;
 use crate::gfx::Gfx;
 use smooth_motion::{Animated, Spring};
-use smooth_shapes::color::{Color, Palette};
+use smooth_shapes::color::{Color, GlassFinish, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -41,10 +41,12 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
+    pub finish: GlassFinish,
+    pub sheen: f32,
 }
 
 impl GlassStyle {
-    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32) -> Result<GlassStyle> {
+    pub fn new(gfx: &Rc<Gfx>, backdrop: Backdrop, scale: f32, strength: f32, finish: GlassFinish, sheen: f32) -> Result<GlassStyle> {
         let (reach, corner) = ((34.0 * scale).round(), (22.0 * scale).round());
         let inset = reach + corner;
         let n = (inset * 2.0) as u32 + 2;
@@ -55,7 +57,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, finish, sheen: sheen.clamp(0.0, 1.0) })
     }
 }
 
@@ -92,6 +94,8 @@ pub struct Glass {
     props: CompositionPropertySet,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
+    /// Specular top reflection and subtle bottom caustic inside the glass body.
+    sheen: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
@@ -138,12 +142,13 @@ impl Glass {
         let body = c.CreateContainerVisual()?;
         body.SetSize(Vector2 { X: overlay.0, Y: overlay.1 })?;
         body.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
-        let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
-        for v in [&backdrop, &tint] {
+        let (backdrop, tint, sheen) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+        for v in [&backdrop, &tint, &sheen] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
             body.Children()?.InsertAtTop(v)?;
         }
+        sheen.SetIsVisible(false)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -153,10 +158,18 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 0.5, 0), Max(Min(g.r, g.h / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
+
+        let inner_geo = c.CreateRoundedRectangleGeometry()?;
+        inner_geo.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 1.5, g.py - g.h * g.ay + 1.5)"))?)?;
+        inner_geo.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 3, 0), Max(g.h - 3, 0))"))?)?;
+        inner_geo.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, g.h / 2) - 1.5, 0), Max(Min(g.r, g.h / 2) - 1.5, 0))"))?)?;
+        let inner = c.CreateSpriteShapeWithGeometry(&inner_geo)?;
+        inner.SetStrokeThickness(0.0)?;
+        rim.Shapes()?.Append(&inner)?;
 
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
@@ -170,6 +183,7 @@ impl Glass {
             props,
             backdrop,
             tint,
+            sheen,
             shadow,
             rim,
             content,
@@ -203,12 +217,20 @@ impl Glass {
 
     pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
+        let sat = match (s.finish, p.dark) {
+            (GlassFinish::Classic, true) => 1.55,
+            (GlassFinish::Classic, false) => 1.35,
+            (GlassFinish::Frosted, true) => 1.72,
+            (GlassFinish::Frosted, false) => 1.50,
+            (GlassFinish::Liquid, true) => 1.95,
+            (GlassFinish::Liquid, false) => 1.70,
+        };
         match &s.backdrop {
             Backdrop::Live => {
                 if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, if p.dark { 1.55 } else { 1.35 });
+                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, sat);
                     let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
@@ -247,12 +269,99 @@ impl Glass {
         tint.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.tint.1))?)?;
         self.tint.SetBrush(&tint)?;
 
+        let solid = matches!(s.backdrop, Backdrop::Solid);
+        let k = s.sheen.clamp(0.0, 1.0);
+        let glassy = !solid && s.finish != GlassFinish::Classic && k > 0.005;
+        self.sheen.SetIsVisible(glassy)?;
+        if glassy {
+            let sheen = c.CreateLinearGradientBrush()?;
+            sheen.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            sheen.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let stops = sheen.ColorStops()?;
+            match s.finish {
+                GlassFinish::Liquid => {
+                    let (top, knee, bot) = if p.dark {
+                        (Color::WHITE.alpha(0.24 * k), Color::WHITE.alpha(0.08 * k), p.accent.mix(Color::WHITE, 0.65).alpha(0.12 * k))
+                    } else {
+                        (Color::WHITE.alpha(0.56 * k), Color::WHITE.alpha(0.20 * k), Color::WHITE.alpha(0.28 * k))
+                    };
+                    for (at, col) in [(0.0, top), (0.12, knee), (0.34, Color::WHITE.alpha(0.0)), (0.80, Color::WHITE.alpha(0.0)), (1.0, bot)] {
+                        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+                    }
+                }
+                GlassFinish::Frosted => {
+                    let top = Color::WHITE.alpha((if p.dark { 0.12 } else { 0.32 }) * k);
+                    for (at, col) in [(0.0, top), (0.28, Color::WHITE.alpha(0.0)), (1.0, Color::WHITE.alpha(0.0))] {
+                        stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+                    }
+                }
+                GlassFinish::Classic => {}
+            }
+            self.sheen.SetBrush(&sheen)?;
+        }
+
+        let outer = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?;
         let rim = c.CreateLinearGradientBrush()?;
-        rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
-        rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
-        self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        let rim_stops = rim.ColorStops()?;
+        match s.finish {
+            GlassFinish::Liquid if !solid => {
+                outer.SetStrokeThickness(1.25)?;
+                rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                rim.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 })?;
+                let (c0, c1, c2, c3) = if p.dark {
+                    (
+                        Color::WHITE.alpha((0.14 + 0.46 * k).min(0.66)),
+                        Color::WHITE.alpha((0.05 + 0.14 * k).min(0.22)),
+                        Color::WHITE.alpha((0.03 + 0.08 * k).min(0.13)),
+                        p.accent.mix(Color::WHITE, 0.72).alpha((0.08 + 0.34 * k).min(0.48)),
+                    )
+                } else {
+                    (
+                        Color::WHITE.alpha((0.28 + 0.68 * k).min(0.98)),
+                        Color::WHITE.alpha((0.10 + 0.28 * k).min(0.42)),
+                        Color::WHITE.alpha((0.08 + 0.20 * k).min(0.32)),
+                        Color::WHITE.alpha((0.20 + 0.62 * k).min(0.86)),
+                    )
+                };
+                for (at, col) in [(0.0, c0), (0.28, c1), (0.72, c2), (1.0, c3)] {
+                    rim_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+                }
+            }
+            GlassFinish::Frosted if !solid => {
+                outer.SetStrokeThickness(1.1)?;
+                rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                for (at, col) in [(0.0, p.rim), (0.5, p.rim.alpha(p.rim.a * 0.45)), (1.0, p.rim.alpha(p.rim.a * 0.25))] {
+                    rim_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+                }
+            }
+            _ => {
+                outer.SetStrokeThickness(1.0)?;
+                rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+                rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+                rim_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
+                rim_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+            }
+        }
+        outer.SetStrokeBrush(&rim)?;
+
+        let inner = self.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?;
+        if glassy {
+            let mul = if s.finish == GlassFinish::Liquid { 1.0 } else { 0.55 };
+            let bevel = c.CreateLinearGradientBrush()?;
+            bevel.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            bevel.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            let top = Color::WHITE.alpha((if p.dark { 0.14 } else { 0.42 }) * k * mul);
+            let bot = if p.dark { Color::BLACK.alpha(0.18 * k * mul) } else { p.accent.mix(Color::BLACK, 0.5).alpha(0.08 * k * mul) };
+            let b_stops = bevel.ColorStops()?;
+            for (at, col) in [(0.0, top), (0.22, Color::WHITE.alpha(0.0)), (0.80, Color::BLACK.alpha(0.0)), (1.0, bot)] {
+                b_stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(col))?)?;
+            }
+            inner.SetStrokeThickness(1.0)?;
+            inner.SetStrokeBrush(&bevel)?;
+        } else {
+            inner.SetStrokeThickness(0.0)?;
+        }
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
