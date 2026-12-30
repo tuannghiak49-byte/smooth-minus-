@@ -336,7 +336,9 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            if h == show {
+                let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            }
             // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
@@ -370,6 +372,20 @@ pub fn visible(h: isize, on: bool) {
 pub fn raise(h: isize) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+/// Toggle DWM's host backdrop flag on the overlay window so DWM discards any stale cached blur.
+pub fn host_backdrop(h: isize, on: bool) {
+    let v = BOOL(i32::from(on));
+    unsafe {
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(hwnd(h), windows::Win32::Graphics::Dwm::DWMWA_USE_HOSTBACKDROPBRUSH, &v as *const _ as _, 4);
+    }
+}
+/// Mark the narrow desktop strip behind the bar dirty without erasing, prompting DWM to re-sample it.
+pub fn invalidate_desktop(area: (i32, i32, i32, i32)) {
+    let rc = RECT { left: area.0, top: area.1, right: area.2, bottom: area.3 };
+    unsafe {
+        let _ = InvalidateRect(None, Some(std::ptr::from_ref(&rc)), false);
     }
 }
 pub fn destroy(h: isize) {

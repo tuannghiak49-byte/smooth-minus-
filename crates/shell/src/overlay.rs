@@ -270,6 +270,7 @@ impl Overlay {
             }
             None => Backdrop::Live,
         };
+        win::host_backdrop(self.show, true);
         self.shadow = st.cfg.look.shadow;
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st), st.cfg.look.finish, st.cfg.look.sheen)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
@@ -280,16 +281,33 @@ impl Overlay {
         Ok(())
     }
 
-    /// Ask DWM to re-sample the live backdrop behind visible glass after a window disappears.
-    pub fn refresh_backdrop(&self, st: &State) {
+    /// Phase 1: detach all `HostBackdropBrush` instances and toggle DWM's host backdrop flag off for ~2 frames
+    /// so `dwmcore` destroys any stale minimize-animation blur cached behind `self.show`.
+    pub fn detach_backdrop(&self, st: &State) {
         if !matches!(self.style.backdrop, Backdrop::Live) || self.side == Side::Gone {
             return;
         }
-        for (_, s) in self.bar.iter().filter(|(i, _)| self.side.shows(*i)) {
-            let _ = s.glass.refresh_backdrop(&self.style, &st.pal);
+        for (_, s) in &self.bar {
+            let _ = s.glass.detach_live_backdrop();
         }
-        for s in [&self.pop, &self.sheet, &self.menu].into_iter().flatten() {
-            let _ = s.glass.refresh_backdrop(&self.style, &st.pal);
+        for s in [&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten() {
+            let _ = s.glass.detach_live_backdrop();
+        }
+        win::host_backdrop(self.show, false);
+        win::invalidate_desktop(self.area(st));
+    }
+
+    /// Phase 2: re-enable DWM's host backdrop and bind fresh brushes so DWM captures the clean desktop.
+    pub fn restore_backdrop(&self, st: &State) {
+        win::host_backdrop(self.show, true);
+        if !matches!(self.style.backdrop, Backdrop::Live) {
+            return;
+        }
+        for (_, s) in &self.bar {
+            let _ = s.glass.restore_live_backdrop(&self.style, &st.pal);
+        }
+        for s in [&self.pop, &self.sheet, &self.menu, &self.tip, &self.cargo].into_iter().flatten() {
+            let _ = s.glass.restore_live_backdrop(&self.style, &st.pal);
         }
     }
 
