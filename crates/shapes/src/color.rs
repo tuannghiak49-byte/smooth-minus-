@@ -118,6 +118,19 @@ pub fn readable(mut out: Color) -> Color {
     out
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlassFinish {
+    #[default]
+    Liquid,
+    Frosted,
+    Classic,
+}
+
+impl GlassFinish {
+    pub const ALL: &'static [GlassFinish] = &[GlassFinish::Liquid, GlassFinish::Frosted, GlassFinish::Classic];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
@@ -140,6 +153,8 @@ pub struct Palette {
     /// The opaque fallback when Windows' transparency effects are off.
     pub solid: Color,
     pub rim: Color,
+    /// Subtle glass outline drawn around inner cards in Frosted / Liquid modes.
+    pub card_rim: Color,
     pub good: Color,
     pub warn: Color,
     pub bad: Color,
@@ -147,18 +162,33 @@ pub struct Palette {
 
 impl Palette {
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
+        Self::with_glass(dark, accent, strength, GlassFinish::Classic, 0.0)
+    }
+
+    pub fn with_glass(dark: bool, accent: Color, strength: f32, finish: GlassFinish, sheen: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);
+        let t = ((strength - 0.3) / 0.65).clamp(0.0, 1.0);
+        let k = sheen.clamp(0.0, 1.0);
         let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE };
         if dark {
-            let base = Color::from_hsl(h, 0.16, 0.075);
-            let deep = Color::from_hsl(h, 0.20, 0.055);
+            let (base, deep, top_a, bot_a, rim_a, card_a, card_rim_a) = match finish {
+                GlassFinish::Classic => (Color::from_hsl(h, 0.16, 0.075), Color::from_hsl(h, 0.20, 0.055), strength, (strength + 0.08).min(0.97), 0.16, 0.065, 0.0),
+                GlassFinish::Frosted => {
+                    let a = 0.22 + 0.64 * t;
+                    (Color::from_hsl(h, 0.18, 0.085), Color::from_hsl(h, 0.22, 0.06), a, (a + 0.08).min(0.94), 0.20 + 0.16 * k, 0.075, 0.05 + 0.08 * k)
+                }
+                GlassFinish::Liquid => {
+                    let a = 0.12 + 0.60 * t;
+                    (Color::from_hsl(h, 0.20, 0.095), Color::from_hsl(h, 0.24, 0.06), a, (a + 0.09).min(0.86), 0.24 + 0.26 * k, 0.08, 0.06 + 0.12 * k)
+                }
+            };
             Self {
                 dark,
                 text: rgb(0xf6f6f8),
                 dim: Color::WHITE.alpha(0.66),
                 faint: Color::WHITE.alpha(0.42),
-                card: Color::WHITE.alpha(0.065),
+                card: Color::WHITE.alpha(card_a),
                 track: Color::WHITE.alpha(0.12),
                 well: Color::WHITE.alpha(0.065),
                 raised: Color::WHITE.alpha(0.17),
@@ -166,17 +196,33 @@ impl Palette {
                 line: Color::WHITE.alpha(0.09),
                 accent,
                 on_accent,
-                tint: (base.alpha(strength), deep.alpha((strength + 0.08).min(0.97))),
+                tint: (base.alpha(top_a), deep.alpha(bot_a)),
                 solid: Color::from_hsl(h, 0.10, 0.09),
-                rim: Color::WHITE.alpha(0.16),
+                rim: Color::WHITE.alpha(rim_a.min(0.68)),
+                card_rim: Color::WHITE.alpha(card_rim_a.min(0.24)),
                 good: rgb(0x4ade80),
                 warn: rgb(0xfbbf24),
                 bad: rgb(0xf87171),
             }
         } else {
-            // White glass needs more body than black, or a dark wallpaper makes it look dirty.
-            let strength = 1.0 - (1.0 - strength) * 0.62;
-            let base = Color::from_hsl(h, 0.30, 0.97);
+            let (base, deep, top_a, bot_a, rim_a, card_a, card_rim_a) = match finish {
+                GlassFinish::Classic => {
+                    // White glass needs more body than black, or a dark wallpaper makes it look dirty.
+                    let s = 1.0 - (1.0 - strength) * 0.62;
+                    let b = Color::from_hsl(h, 0.30, 0.97);
+                    (b, b.mix(Color::from_hsl(h, 0.35, 0.9), 0.6), s, (s + 0.06).min(0.97), 0.70, 0.46, 0.0)
+                }
+                GlassFinish::Frosted => {
+                    let a = 0.38 + 0.50 * t;
+                    let b = Color::from_hsl(h, 0.24, 0.985);
+                    (b, b.mix(Color::from_hsl(h, 0.30, 0.92), 0.45), a, (a + 0.07).min(0.94), 0.68 + 0.22 * k, 0.44, 0.32 + 0.34 * k)
+                }
+                GlassFinish::Liquid => {
+                    let a = 0.16 + 0.62 * t;
+                    let b = Color::from_hsl(h, 0.18, 0.99);
+                    (b, b.mix(Color::from_hsl(h, 0.26, 0.93), 0.35), a, (a + 0.08).min(0.88), 0.76 + 0.20 * k, 0.36, 0.40 + 0.42 * k)
+                }
+            };
             let mut accent = accent;
             while accent.contrast(Color::WHITE) < 4.5 {
                 accent = accent.mix(Color::BLACK, 0.06);
@@ -186,7 +232,7 @@ impl Palette {
                 text: rgb(0x16161a),
                 dim: Color::BLACK.alpha(0.62),
                 faint: Color::BLACK.alpha(0.44),
-                card: Color::WHITE.alpha(0.46),
+                card: Color::WHITE.alpha(card_a),
                 track: Color::BLACK.alpha(0.08),
                 well: Color::BLACK.alpha(0.055),
                 raised: Color::WHITE.alpha(0.88),
@@ -194,9 +240,10 @@ impl Palette {
                 line: Color::BLACK.alpha(0.08),
                 accent,
                 on_accent: Color::WHITE,
-                tint: (base.alpha(strength), base.mix(Color::from_hsl(h, 0.35, 0.9), 0.6).alpha((strength + 0.06).min(0.97))),
+                tint: (base.alpha(top_a), deep.alpha(bot_a)),
                 solid: Color::from_hsl(h, 0.16, 0.95),
-                rim: Color::WHITE.alpha(0.7),
+                rim: Color::WHITE.alpha(rim_a.min(0.98)),
+                card_rim: Color::WHITE.alpha(card_rim_a.min(0.90)),
                 good: rgb(0x16a34a),
                 warn: rgb(0xb45309),
                 bad: rgb(0xdc2626),
@@ -241,6 +288,18 @@ mod tests {
                 assert!(p.text.contrast(p.solid) > 7.0);
                 assert!(p.on_accent.contrast(p.accent) > 3.0, "hue {h} dark {dark}: {}", p.on_accent.contrast(p.accent));
             }
+        }
+    }
+    #[test]
+    fn glass_finishes_scale_translucency_and_rims() {
+        let accent = rgb(0x7aa2f7);
+        for dark in [true, false] {
+            let classic = Palette::with_glass(dark, accent, 0.62, GlassFinish::Classic, 0.85);
+            let frosted = Palette::with_glass(dark, accent, 0.62, GlassFinish::Frosted, 0.85);
+            let liquid = Palette::with_glass(dark, accent, 0.62, GlassFinish::Liquid, 0.85);
+            assert!(liquid.tint.0.a < frosted.tint.0.a && frosted.tint.0.a < classic.tint.0.a);
+            assert_eq!(classic.card_rim.a, 0.0);
+            assert!(liquid.card_rim.a > frosted.card_rim.a && frosted.card_rim.a > 0.0);
         }
     }
 }
