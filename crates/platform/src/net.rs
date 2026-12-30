@@ -334,36 +334,40 @@ fn bt_appearance_kind(appearance: u16) -> DeviceKind {
         961 => DeviceKind::Keyboard,
         962 => DeviceKind::Mouse,
         963 | 964 => DeviceKind::Gamepad,
-        2113..=2117 => DeviceKind::Speaker,
-        2368..=2372 => DeviceKind::Headphones,
+        2112..=2127 => DeviceKind::Speaker,
+        2368..=2383 => DeviceKind::Headphones,
         _ => DeviceKind::Other,
     }
 }
 
-fn bt_cod_kind(major: u16, minor: u16) -> DeviceKind {
+/// Returns `(kind, definite)`. Portable speakers with a built-in mic often advertise CoD minor `1` or `2`
+/// (Headset / Hands-Free), so those are treated as soft hints that can be refined by name or audio FormFactor.
+fn bt_cod_kind(major: u16, minor: u16) -> (DeviceKind, bool) {
     match major {
         4 => match minor {
-            5 | 8 | 10 => DeviceKind::Speaker,
-            1 | 2 | 6 | 7 => DeviceKind::Headphones,
-            _ => DeviceKind::Other,
+            // 5=Loudspeaker, 7=Portable Audio, 8=Car Audio, 10=HiFi Audio, 13=Display and Loudspeaker.
+            5 | 7 | 8 | 10 | 13 => (DeviceKind::Speaker, true),
+            6 => (DeviceKind::Headphones, true),
+            1 | 2 => (DeviceKind::Headphones, false),
+            _ => (DeviceKind::Other, false),
         },
         5 => match minor & 0x0f {
-            1 | 2 => DeviceKind::Gamepad,
-            _ if minor & 0x10 != 0 => DeviceKind::Keyboard,
-            _ if minor & 0x20 != 0 => DeviceKind::Mouse,
-            _ => DeviceKind::Other,
+            1 | 2 => (DeviceKind::Gamepad, true),
+            _ if minor & 0x10 != 0 => (DeviceKind::Keyboard, true),
+            _ if minor & 0x20 != 0 => (DeviceKind::Mouse, true),
+            _ => (DeviceKind::Other, false),
         },
-        _ => DeviceKind::Other,
+        _ => (DeviceKind::Other, false),
     }
 }
 
 /// Unambiguous device-type words in a name (works regardless of brand).
 fn classify_generic(name: &str) -> DeviceKind {
-    const GAMEPADS: &[&str] = &["controller", "gamepad", "dualsense", "dualshock", "joy-con", "joycon", "tay cầm", "tay cam"];
+    const GAMEPADS: &[&str] = &["controller", "gamepad", "dualsense", "dualshock", "joy-con", "joycon", "joystick", "tay cầm", "tay cam"];
     const MICE: &[&str] = &["mouse", "chuột", "chuot", "trackball", "trackpad"];
-    const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "numpad"];
-    const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "homepod", "boombox", "soundlink"];
-    const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "hands-free"];
+    const KEYBOARDS: &[&str] = &["keyboard", "bàn phím", "ban phim", "numpad", "keypad", "type cover"];
+    const SPEAKERS: &[&str] = &["speaker", "loa", "soundbar", "subwoofer", "homepod", "boombox", "soundlink", "speakerphone"];
+    const HEADPHONES: &[&str] = &["headphone", "headset", "earbud", "earphone", "earpiece", "airpod", "buds", "tai nghe", "hands-free", "tws"];
     let s = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
     if has(GAMEPADS) {
@@ -381,27 +385,97 @@ fn classify_generic(name: &str) -> DeviceKind {
     }
 }
 
-/// Last-resort model/brand hints when neither Bluetooth hardware metadata nor PnP drivers identify the device.
+/// Specific, single-category product-line hints (no ambiguous multi-category brand names).
 fn classify_model(name: &str) -> DeviceKind {
-    const GAMEPADS: &[&str] = &["xbox", "8bitdo", "flydigi", "vader", "gamesir", "stadia"];
-    const MICE: &[&str] = &["mx master", "mx anywhere", "mx vertical", "mx ergo", "superlight", "deathadder", "basilisk", "orochi", "g304", "g305", "g502", "g604", "g703", "g903", "aerox"];
-    const KEYBOARDS: &[&str] = &["k380", "k580", "k780", "mx keys", "mx mechanical", "nuphy", "lofree", "rk61", "rk84", "hhkb", "leobog", "monsgeek", "cidoo", "rainy75", "leopold", "filco"];
-    const SPEAKERS: &[&str] = &["jbl flip", "jbl charge", "jbl clip", "jbl go", "jbl pulse", "jbl xtreme", "marshall", "harman", "kilburn", "emberton", "acton", "stanmore", "woburn", "megaboom"];
-    const HEADPHONES: &[&str] = &["wh-1000", "wf-1000", "wh-ch", "wf-c", "quietcomfort", "qc35", "qc45", "momentum", "beats", "freebuds", "enco", "arctis", "ath-m", "space one", "xm4", "xm5"];
+    const GAMEPADS: &[&str] = &["xbox", "8bitdo", "flydigi", "vader", "gamesir", "gulikit", "kk3", "kingkong", "machenike", "easysmx", "scuf", "stadia", "razer kishi", "wolverine"];
+    const MICE: &[&str] = &["mx master", "mx anywhere", "mx vertical", "mx ergo", "logi lift", "pebble m", "superlight", "deathadder", "basilisk", "orochi", "viper", "cobra", "naga"];
+    const MICE_MORE: &[&str] = &["g304", "g305", "g309", "g502", "g604", "g703", "g903", "aerox", "rival", "model o", "model d", "lamzu", "pulsar", "vxe", "vgn", "dragonfly", "zaopin"];
+    const KEYBOARDS: &[&str] = &["k380", "k480", "k580", "k780", "k855", "mx keys", "mx mechanical", "pop keys", "ergo k860", "nuphy", "air75", "air60", "air96", "lofree", "hhkb"];
+    const KEYBOARDS_MORE: &[&str] = &["rk61", "rk68", "rk71", "rk84", "rk87", "rk96", "rk100", "leobog", "hi75", "hi8", "monsgeek", "cidoo", "rainy75", "crush80", "leopold", "filco", "varmilo"];
+    const KEYBOARDS_PRO: &[&str] = &["keychron k", "keychron q", "keychron v", "keychron b", "aula f", "akko 30", "akko 50", "ajazz ak", "feker", "xinmeng", "ducky", "anne pro", "blackwidow"];
+    const SPEAKERS_A: &[&str] = &["xboom", "lg-pk", "lg-pl", "lg-pn", "lg pk", "lg pl", "lg pn", "jbl go", "jbl flip", "jbl charge", "jbl clip", "jbl pulse", "jbl xtreme", "jbl partybox"];
+    const SPEAKERS_B: &[&str] = &["jbl authentic", "jbl horizon", "jbl wind", "jbl tuner", "jbl encore", "srs-", "ult field", "ult tower", "soundtouch", "bose revolve", "bose flex", "bose micro"];
+    const SPEAKERS_C: &[&str] = &["emberton", "willen", "kilburn", "acton", "stanmore", "woburn", "stockwell", "tufton", "middleton", "onyx studio", "aura studio", "soundsticks", "harman"];
+    const SPEAKERS_D: &[&str] = &["soundcore motion", "soundcore flare", "soundcore boom", "soundcore rave", "soundcore select", "soundcore glow", "soundcore mini", "motion+", "motion 300"];
+    const SPEAKERS_E: &[&str] = &["wonderboom", "megaboom", "hyperboom", "epicboom", "ue boom", "stormbox", "xsound", "tronsmart", "sonos roam", "sonos move", "sonos era", "beosound", "beolit"];
+    const SPEAKERS_F: &[&str] = &["beats pill", "echo dot", "echo pop", "echo studio", "nest audio", "nest mini", "xiaomi sound", "mi portable", "sound joy", "jabra speak", "poly sync", "uboom"];
+    const SPEAKERS_G: &[&str] = &["w-king", "zealot", "doss soundbox", "soundbox", "edifier r", "edifier d", "edifier mr", "edifier mp", "edifier qd", "beoplay a1", "beoplay p", "zeppelin"];
+    const HEADPHONES_A: &[&str] = &["wh-1000", "wf-1000", "wh-ch", "wf-c", "wh-xb", "wf-xb", "linkbuds", "ult wear", "inzone", "xm3", "xm4", "xm5", "xm6", "quietcomfort", "qc35", "qc45", "qc ultra"];
+    const HEADPHONES_B: &[&str] = &["nc 700", "soundsport", "momentum", "accentum", "beats solo", "beats studio", "beats fit", "beats flex", "powerbeats", "freebuds", "freelace", "freeclip", "enco"];
+    const HEADPHONES_C: &[&str] = &["jbl tune", "jbl live", "jbl tour", "jbl wave", "jbl vibe", "jbl quantum", "jbl endurance", "jbl reflect", "marshall major", "marshall minor", "marshall monitor"];
+    const HEADPHONES_D: &[&str] = &["marshall motif", "major iii", "major iv", "major v", "minor iii", "minor iv", "soundpeats", "qcy", "haylou", "moondrop", "space travel", "shokz", "openrun"];
+    const HEADPHONES_E: &[&str] = &["openfit", "opencomm", "aftershokz", "nothing ear", "baseus bowie", "baseus wm", "baseus d02", "baseus h1", "havit life", "havit i", "havit h6", "tone free"];
+    const HEADPHONES_F: &[&str] = &["liberty", "space one", "space q", "life q", "life p", "arctis", "ath-m", "ath-ck", "ath-twx", "barracuda", "blackshark", "kraken", "cloud alpha", "cloud ii"];
+    const HEADPHONES_G: &[&str] = &["cloud iii", "cloud stinger", "g pro x", "g733", "g435", "jabra elite", "jabra evolve", "beoplay h", "beoplay ex", "beoplay eq", "edifier w", "neobuds", "bathys"];
     let s = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
     if has(GAMEPADS) {
         DeviceKind::Gamepad
-    } else if has(MICE) {
+    } else if has(MICE) || has(MICE_MORE) {
         DeviceKind::Mouse
-    } else if has(KEYBOARDS) {
+    } else if has(KEYBOARDS) || has(KEYBOARDS_MORE) || has(KEYBOARDS_PRO) {
         DeviceKind::Keyboard
-    } else if has(SPEAKERS) {
+    } else if has(SPEAKERS_A) || has(SPEAKERS_B) || has(SPEAKERS_C) || has(SPEAKERS_D) || has(SPEAKERS_E) || has(SPEAKERS_F) || has(SPEAKERS_G) {
         DeviceKind::Speaker
-    } else if has(HEADPHONES) {
+    } else if has(HEADPHONES_A) || has(HEADPHONES_B) || has(HEADPHONES_C) || has(HEADPHONES_D) || has(HEADPHONES_E) || has(HEADPHONES_F) || has(HEADPHONES_G) {
         DeviceKind::Headphones
     } else {
         DeviceKind::Other
+    }
+}
+
+fn merge_battery(slot: &mut Option<u8>, v: u8) {
+    let v = v.min(100);
+    *slot = Some(match *slot {
+        Some(prev) if prev > 0 && v > 0 => prev.min(v),
+        Some(prev) if prev > 0 => prev,
+        _ => v,
+    });
+}
+
+fn battery_prop(p: &windows_collections::IMapView<HSTRING, IInspectable>, key: &HSTRING) -> Option<u8> {
+    let v = p.Lookup(key).ok()?;
+    if let Ok(r) = v.cast::<windows::Foundation::IReference<u8>>() {
+        return r.Value().ok();
+    }
+    if let Ok(r) = v.cast::<windows::Foundation::IReference<u16>>() {
+        return r.Value().ok().and_then(|n| u8::try_from(n).ok());
+    }
+    if let Ok(r) = v.cast::<windows::Foundation::IReference<u32>>() {
+        return r.Value().ok().and_then(|n| u8::try_from(n).ok());
+    }
+    v.cast::<windows::Foundation::IReference<i32>>().ok()?.Value().ok().and_then(|n| u8::try_from(n).ok())
+}
+
+/// Active audio render endpoints by ContainerId: Speakers (1) / LineLevel (2) vs Headphones (3) / Headset (5).
+fn audio_form_factors() -> Vec<(String, DeviceKind)> {
+    unsafe {
+        let Ok(e) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return vec![] };
+        let Ok(all) = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return vec![] };
+        let count = all.GetCount().unwrap_or(0);
+        let mut out: Vec<(String, DeviceKind)> = vec![];
+        for i in 0..count {
+            let Ok(d) = all.Item(i) else { continue };
+            let Ok(p) = d.OpenPropertyStore(STGM_READ) else { continue };
+            let cid = p.GetValue(&CONTAINER_ID).ok().map(|v| v.to_string()).unwrap_or_default();
+            let cid = cid.trim_matches(['{', '}']).to_ascii_lowercase();
+            if cid.is_empty() {
+                continue;
+            }
+            let Some(form) = p.GetValue(&PKEY_AudioEndpoint_FormFactor).ok().and_then(|v| u32::try_from(&v).ok()) else { continue };
+            let kind = match form {
+                1 | 2 => DeviceKind::Speaker,
+                3 | 5 => DeviceKind::Headphones,
+                _ => continue,
+            };
+            match out.iter_mut().find(|(c, _)| *c == cid) {
+                // Speakers with a built-in mic expose both a Speakers (A2DP) and a Headset (HFP) endpoint; prefer Speaker.
+                Some((_, k)) if kind == DeviceKind::Speaker => *k = DeviceKind::Speaker,
+                Some(_) => {}
+                None => out.push((cid, kind)),
+            }
+        }
+        out
     }
 }
 
@@ -449,7 +523,7 @@ fn paired() -> Vec<Bluetooth> {
     const CLASS_GUID: &HSTRING = h!("System.Devices.ClassGuid");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<(Bluetooth, Option<GUID>, bool)>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone(), APPEARANCE.clone(), COD_MAJOR.clone(), COD_MINOR.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), AEP_CONTAINER.clone(), APPEARANCE.clone(), COD_MAJOR.clone(), COD_MINOR.clone(), BATTERY.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
@@ -468,18 +542,36 @@ fn paired() -> Vec<Bluetooth> {
                 let on = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
                 let cid = p.Lookup(AEP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
                 let name = d.Name().ok()?.to_string();
-                // Prefer hardware Bluetooth metadata first so every brand is classified accurately.
-                let mut kind = u16_prop(APPEARANCE).map(bt_appearance_kind).unwrap_or(DeviceKind::Other);
-                if kind == DeviceKind::Other {
-                    if let Some(maj) = u16_prop(COD_MAJOR) {
-                        kind = bt_cod_kind(maj, u16_prop(COD_MINOR).unwrap_or(0));
+                let mut battery = None;
+                if on {
+                    if let Some(v) = battery_prop(&p, BATTERY) {
+                        merge_battery(&mut battery, v);
                     }
                 }
-                if kind == DeviceKind::Other {
-                    kind = classify_generic(&name);
+                // 1. Definite Bluetooth hardware metadata (BLE Appearance, Classic CoD).
+                let mut kind = u16_prop(APPEARANCE).map(bt_appearance_kind).unwrap_or(DeviceKind::Other);
+                let mut locked = kind != DeviceKind::Other;
+                if !locked {
+                    if let Some(maj) = u16_prop(COD_MAJOR) {
+                        let (ck, def) = bt_cod_kind(maj, u16_prop(COD_MINOR).unwrap_or(0));
+                        if ck != DeviceKind::Other {
+                            (kind, locked) = (ck, def);
+                        }
+                    }
                 }
-                let locked = kind != DeviceKind::Other;
-                Some((Bluetooth { name, connected: on, battery: None, kind }, cid, locked))
+                // 2. Unambiguous generic words & specific product lines refine soft/missing hardware hints (e.g. speakers with HFP mic).
+                if !locked {
+                    let by_name = classify_generic(&name);
+                    if by_name != DeviceKind::Other {
+                        (kind, locked) = (by_name, true);
+                    } else {
+                        let by_model = classify_model(&name);
+                        if by_model != DeviceKind::Other {
+                            (kind, locked) = (by_model, true);
+                        }
+                    }
+                }
+                Some((Bluetooth { name, connected: on, battery, kind }, cid, locked))
             })
             .collect())
     };
@@ -488,18 +580,39 @@ fn paired() -> Vec<Bluetooth> {
         match out.iter_mut().find(|(o, _, _)| o.name == d.name) {
             Some((o, c, l)) => {
                 o.connected |= d.connected;
+                if let Some(v) = d.battery {
+                    merge_battery(&mut o.battery, v);
+                }
                 if c.is_none() {
                     *c = cid;
                 }
-                if !*l && locked {
+                if !*l && (locked || o.kind == DeviceKind::Other && d.kind != DeviceKind::Other) {
                     o.kind = d.kind;
-                    *l = true;
+                    *l = locked;
                 }
             }
             None => out.push((d, cid, locked)),
         }
     }
-    // Battery levels and fallback PnP device classes hang on child driver nodes sharing the same ContainerId.
+    // 3. Refine connected audio devices via Windows' own Audio Endpoint FormFactor (Speaker vs Headphones/Headset).
+    if out.iter().any(|(d, _, locked)| d.connected && !*locked) {
+        let forms = audio_form_factors();
+        for (d, cid, locked) in &mut out {
+            if !d.connected || *locked {
+                continue;
+            }
+            let Some(cid_text) = cid.map(guid_text) else { continue };
+            if let Some((_, fk)) = forms.iter().find(|(c, _)| c.eq_ignore_ascii_case(&cid_text)) {
+                if *fk == DeviceKind::Speaker || d.kind == DeviceKind::Other {
+                    d.kind = *fk;
+                    if *fk == DeviceKind::Speaker {
+                        *locked = true;
+                    }
+                }
+            }
+        }
+    }
+    // 4. Battery levels and fallback PnP device classes hang on child driver nodes sharing the same ContainerId.
     if out.iter().any(|(d, _, _)| d.connected) {
         let mut scan = |filter: &HSTRING, by_name: bool| {
             let props: windows_collections::IIterable<HSTRING> = vec![BATTERY.clone(), PNP_CONTAINER.clone(), CLASS_GUID.clone()].into();
@@ -508,24 +621,19 @@ fn paired() -> Vec<Bluetooth> {
             for node in all {
                 let Ok(p) = node.Properties() else { continue };
                 let cid = p.Lookup(PNP_CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
-                let bat = p.Lookup(BATTERY).ok().and_then(|v| v.cast::<windows::Foundation::IReference<u8>>().ok()?.Value().ok());
+                let bat = battery_prop(&p, BATTERY);
                 let cls = p.Lookup(CLASS_GUID).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
                 if bat.is_none() && cls.is_none() {
                     continue;
                 }
-                let node_name = node.Name().ok().map(|s| s.to_string()).unwrap_or_default();
+                let node_lower = node.Name().ok().map(|s| s.to_string().to_lowercase()).unwrap_or_default();
                 let pos = cid
                     .and_then(|g| out.iter().position(|(d, c, _)| d.connected && *c == Some(g)))
-                    .or_else(|| by_name.then(|| out.iter().position(|(d, _, _)| d.connected && !d.name.is_empty() && node_name.starts_with(&d.name))).flatten());
+                    .or_else(|| by_name.then(|| out.iter().position(|(d, _, _)| d.connected && !d.name.is_empty() && node_lower.starts_with(&d.name.to_lowercase()))).flatten());
                 if let Some(idx) = pos {
                     let (d, _, locked) = &mut out[idx];
                     if let Some(v) = bat {
-                        let v = v.min(100);
-                        d.battery = Some(match d.battery {
-                            Some(prev) if prev > 0 && v > 0 => prev.min(v),
-                            Some(prev) if prev > 0 => prev,
-                            _ => v,
-                        });
+                        merge_battery(&mut d.battery, v);
                     }
                     if let Some(cls) = cls.filter(|_| !*locked) {
                         let hint = class_kind(cls);
@@ -539,16 +647,7 @@ fn paired() -> Vec<Bluetooth> {
         scan(h!("System.Devices.DeviceInstanceId:~<\"BTH\""), true);
         scan(h!("System.Devices.DeviceInstanceId:~<\"HID\""), false);
     }
-    let mut devices = Vec::new();
-    for (mut d, _, _) in out {
-        if d.name.is_empty() {
-            continue;
-        }
-        if d.kind == DeviceKind::Other {
-            d.kind = classify_model(&d.name);
-        }
-        devices.push(d);
-    }
+    let mut devices: Vec<Bluetooth> = out.into_iter().map(|(d, _, _)| d).filter(|d| !d.name.is_empty()).collect();
     devices.sort_by_key(|d| (!d.connected, d.name.to_lowercase()));
     devices
 }
@@ -911,16 +1010,30 @@ mod tests {
         assert_eq!(classify_generic("DualSense Wireless Controller"), DeviceKind::Gamepad);
         assert_eq!(classify_generic("Unknown Gadget"), DeviceKind::Other);
         assert_eq!(classify_model("WH-1000XM5"), DeviceKind::Headphones);
+        assert_eq!(classify_model("HAVIT LIFE 01T"), DeviceKind::Headphones);
+        assert_eq!(classify_model("JBL Go 3"), DeviceKind::Speaker);
         assert_eq!(classify_model("JBL Flip 6"), DeviceKind::Speaker);
+        assert_eq!(classify_model("JBL Tune 510BT"), DeviceKind::Headphones);
+        assert_eq!(classify_model("LG XBOOM PN1"), DeviceKind::Speaker);
+        assert_eq!(classify_model("Marshall Emberton II"), DeviceKind::Speaker);
+        assert_eq!(classify_model("Marshall Major IV"), DeviceKind::Headphones);
+        assert_eq!(classify_model("Beats Pill"), DeviceKind::Speaker);
+        assert_eq!(classify_model("Beats Studio Pro"), DeviceKind::Headphones);
+        assert_eq!(classify_model("Soundcore Motion+"), DeviceKind::Speaker);
+        assert_eq!(classify_model("Soundcore Liberty 4"), DeviceKind::Headphones);
         assert_eq!(classify_model("MX Master 3S"), DeviceKind::Mouse);
         assert_eq!(classify_model("LEOBOG Hi8SE 5.0"), DeviceKind::Keyboard);
         assert_eq!(bt_appearance_kind(961), DeviceKind::Keyboard);
         assert_eq!(bt_appearance_kind(962), DeviceKind::Mouse);
         assert_eq!(bt_appearance_kind(964), DeviceKind::Gamepad);
-        assert_eq!(bt_cod_kind(5, 0x10), DeviceKind::Keyboard);
-        assert_eq!(bt_cod_kind(5, 0x30), DeviceKind::Keyboard);
-        assert_eq!(bt_cod_kind(5, 0x20), DeviceKind::Mouse);
-        assert_eq!(bt_cod_kind(4, 6), DeviceKind::Headphones);
-        assert_eq!(bt_cod_kind(4, 5), DeviceKind::Speaker);
+        assert_eq!(bt_appearance_kind(2113), DeviceKind::Speaker);
+        assert_eq!(bt_appearance_kind(2371), DeviceKind::Headphones);
+        assert_eq!(bt_cod_kind(5, 0x10), (DeviceKind::Keyboard, true));
+        assert_eq!(bt_cod_kind(5, 0x30), (DeviceKind::Keyboard, true));
+        assert_eq!(bt_cod_kind(5, 0x20), (DeviceKind::Mouse, true));
+        assert_eq!(bt_cod_kind(4, 6), (DeviceKind::Headphones, true));
+        assert_eq!(bt_cod_kind(4, 5), (DeviceKind::Speaker, true));
+        assert_eq!(bt_cod_kind(4, 7), (DeviceKind::Speaker, true));
+        assert_eq!(bt_cod_kind(4, 2), (DeviceKind::Headphones, false));
     }
 }
