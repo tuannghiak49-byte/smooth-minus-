@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub use crate::color::GlassFinish;
+
 macro_rules! choice {
     ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
         $(#[$m])*
@@ -173,8 +175,11 @@ pub struct General {
 pub struct Look {
     pub theme: Theme,
     pub glass: Glass,
+    pub finish: GlassFinish,
     /// 0.3 (clear) – 0.95 (nearly solid).
     pub tint: f32,
+    /// 0.0 (off) – 1.0 (max specular highlight & refractive rim).
+    pub sheen: f32,
     /// 0.0 (off) – 1.0 (default).
     pub shadow: f32,
     /// `#rrggbb`; empty follows the wallpaper.
@@ -332,7 +337,9 @@ impl Default for Look {
         Self {
             theme: Theme::Auto,
             glass: Glass::Live,
+            finish: GlassFinish::Liquid,
             tint: 0.62,
+            sheen: 0.85,
             shadow: 1.0,
             accent: String::new(),
             font: String::new(),
@@ -464,6 +471,7 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.look.sheen = if self.look.sheen.is_finite() { self.look.sheen.clamp(0.0, 1.0) } else { 0.85 };
         self.look.shadow = if self.look.shadow.is_finite() { self.look.shadow.clamp(0.0, 1.0) } else { 1.0 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -509,6 +517,8 @@ mod tests {
         c.bar.floating_panels = true;
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.general.date = DateFormat::Full;
+        c.look.finish = GlassFinish::Frosted;
+        c.look.sheen = 0.6;
         c.bar.order.push(Island::Devices);
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
