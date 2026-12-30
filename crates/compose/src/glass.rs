@@ -215,7 +215,7 @@ impl Glass {
         Ok(x)
     }
 
-    pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+    fn apply_live_backdrop(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
         let c = &self.gfx.compositor;
         let sat = match (s.finish, p.dark) {
             (GlassFinish::Classic, true) => 1.55,
@@ -225,19 +225,32 @@ impl Glass {
             (GlassFinish::Liquid, true) => 1.95,
             (GlassFinish::Liquid, false) => 1.70,
         };
+        if let Ok(behind) = c.CreateHostBackdropBrush() {
+            // Raw blur washes colours out; put some life back.
+            let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
+            let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, sat);
+            let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
+            brush.SetSourceParameter(h!("behind"), &behind)?;
+            self.backdrop.SetBrush(&brush)
+        } else {
+            self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)
+        }
+    }
+
+    /// Re-bind the live host backdrop and nudge DWM so a stale cached blur after a window
+    /// minimize animation clears without flickering.
+    pub fn refresh_backdrop(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        if !matches!(s.backdrop, Backdrop::Live) || !self.visible() {
+            return Ok(());
+        }
+        self.apply_live_backdrop(s, p)?;
+        fade(&self.backdrop, Some(0.996), 1.0, Duration::from_millis(16), Duration::ZERO)
+    }
+
+    pub fn style(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let c = &self.gfx.compositor;
         match &s.backdrop {
-            Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
-                    // Raw blur washes colours out; put some life back.
-                    let src = CompositionEffectSourceParameter::Create(h!("behind"))?;
-                    let fx = Effect::saturation(src.cast::<IGraphicsEffectSource>()?, sat);
-                    let brush = c.CreateEffectFactory(&fx)?.CreateBrush()?;
-                    brush.SetSourceParameter(h!("behind"), &behind)?;
-                    self.backdrop.SetBrush(&brush)?;
-                } else {
-                    self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
-                }
-            }
+            Backdrop::Live => self.apply_live_backdrop(s, p)?,
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
