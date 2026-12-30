@@ -129,12 +129,8 @@ pub fn extract_call_from_texts(texts: &[String]) -> Option<(String, String)> {
         let low = s.to_lowercase();
         NOISE_A.iter().chain(NOISE_B).chain(NOISE_C).any(|&n| low == n)
     };
-    let caller = texts
-        .iter()
-        .map(|s| s.trim())
-        .find(|s| !s.is_empty() && *s != call_line.trim() && s.chars().count() <= 80 && s.chars().any(char::is_alphanumeric) && !is_noise(s))
-        .unwrap_or("")
-        .to_string();
+    let caller =
+        texts.iter().map(|s| s.trim()).find(|s| !s.is_empty() && *s != call_line.trim() && s.chars().count() <= 80 && s.chars().any(char::is_alphanumeric) && !is_noise(s)).unwrap_or("").to_string();
     Some((caller, sub.to_string()))
 }
 
