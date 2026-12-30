@@ -640,7 +640,7 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.check_call_window();
-                self.after(Tick::Look, 2000);
+                self.after(Tick::Look, if self.st.call.is_some() { 1000 } else { 2000 });
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
@@ -1058,6 +1058,7 @@ impl App {
                     self.instead_of_bubble();
                 }
             }
+            Msg::Windows(wins::Change::Popup) => self.after(Tick::Look, 150),
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1995,9 +1996,27 @@ impl App {
                 if self.call_seen.as_deref() == Some(key.as_str()) {
                     return;
                 }
-                let caller = smooth_core::toast::call_caller(&w.title);
+                let app_id = {
+                    let apps: Vec<(&str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+                    let own = smooth_core::tasks::own_shortcut(&w.aumid, &self.st.shortcuts, &apps).map(str::to_string);
+                    let matched = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| self.st.apps[i].id.clone());
+                    own.or_else(matched).unwrap_or_else(|| w.exe.clone())
+                };
+                let app_name = if app_id.is_empty() { util::file_stem(&w.exe) } else { self.st.app_name(&app_id) };
+                let caller = if !w.caller.is_empty() {
+                    w.caller
+                } else {
+                    let c = smooth_core::toast::call_caller(&w.title);
+                    if c.is_empty() { app_name.clone() } else { c }
+                };
+                let base_sub = if w.sub.is_empty() { smooth_core::i18n::local("Incoming call").to_string() } else { w.sub };
+                let sub = if app_name.is_empty() || app_name.eq_ignore_ascii_case(&caller) || base_sub.to_lowercase().contains(&app_name.to_lowercase()) {
+                    base_sub
+                } else {
+                    format!("{base_sub} · {app_name}")
+                };
                 if let Some(cur) = &mut self.st.call {
-                    if cur.hwnd == Some(w.hwnd) && cur.caller == caller {
+                    if cur.hwnd == Some(w.hwnd) && cur.caller == caller && cur.sub == sub {
                         cur.until = Instant::now() + CALL;
                         return;
                     }
@@ -2010,22 +2029,13 @@ impl App {
                         return;
                     }
                 }
-                let app_id = {
-                    let apps: Vec<(&str, &str)> = self.st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-                    let own = smooth_core::tasks::own_shortcut(&w.aumid, &self.st.shortcuts, &apps).map(str::to_string);
-                    let matched = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| self.st.apps[i].id.clone());
-                    own.or_else(matched).unwrap_or_else(|| w.exe.clone())
-                };
-                let app_name = if app_id.is_empty() { util::file_stem(&w.exe) } else { self.st.app_name(&app_id) };
-                let label = smooth_core::i18n::local("Incoming call");
-                let sub = if app_name.is_empty() || app_name.eq_ignore_ascii_case(&caller) { label.into() } else { format!("{label} · {app_name}") };
                 self.st.call = Some(IncomingCall {
                     note_id: None,
                     hwnd: Some(w.hwnd),
                     app: app_name,
                     aumid: w.aumid,
                     exe: w.exe,
-                    caller: if caller.is_empty() { w.title } else { caller },
+                    caller,
                     sub,
                     face: None,
                     link: None,
