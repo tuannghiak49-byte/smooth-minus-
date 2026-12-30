@@ -261,11 +261,19 @@ pub fn volume_glyph(st: &State) -> char {
 pub fn draw_battery(ui: &Ui, b: &smooth_platform::power::Battery, r: Rect) {
     let c = ui.c;
     let fill = if b.charging {
-        if c.dark { smooth_core::color::rgb(0x4ade80) } else { smooth_core::color::rgb(0x2d8a22) }
+        if c.dark {
+            smooth_core::color::rgb(0x4ade80)
+        } else {
+            smooth_core::color::rgb(0x2d8a22)
+        }
     } else if !b.plugged && b.percent <= 10 {
         c.bad
     } else if !b.plugged && b.saver {
-        if c.dark { smooth_core::color::rgb(0xfbbf24) } else { smooth_core::color::rgb(0xd98a16) }
+        if c.dark {
+            smooth_core::color::rgb(0xfbbf24)
+        } else {
+            smooth_core::color::rgb(0xd98a16)
+        }
     } else {
         c.text
     };
