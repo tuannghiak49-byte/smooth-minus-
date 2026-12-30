@@ -258,13 +258,18 @@ pub fn volume_glyph(st: &State) -> char {
         _ => g::VOLUME[3],
     }
 }
-pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
-    let i = (b.percent as usize + 5) / 10;
-    if b.plugged {
-        g::CHARGING[i.min(10)]
+pub fn draw_battery(ui: &Ui, b: &smooth_platform::power::Battery, r: Rect) {
+    let c = ui.c;
+    let fill = if b.charging {
+        if c.dark { smooth_core::color::rgb(0x4ade80) } else { smooth_core::color::rgb(0x2d8a22) }
+    } else if !b.plugged && b.percent <= 10 {
+        c.bad
+    } else if !b.plugged && b.saver {
+        if c.dark { smooth_core::color::rgb(0xfbbf24) } else { smooth_core::color::rgb(0xd98a16) }
     } else {
-        g::BATTERY[i.min(10)]
-    }
+        c.text
+    };
+    ui.p.battery(r, b.percent, b.charging, b.plugged, c.text, fill);
 }
 pub fn device_glyph(k: DeviceKind) -> char {
     match k {
@@ -419,9 +424,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
-                    f.icon(battery_glyph(b), 16.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
-                    f.gap(4.0);
-                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
+                    let bat = *b;
+                    f.add(22.0, move |ui, r| draw_battery(ui, &bat, r));
+                    f.gap(5.0);
+                    let pct_col = if !b.plugged && b.percent <= 10 { c.bad } else { c.dim };
+                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, pct_col);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
