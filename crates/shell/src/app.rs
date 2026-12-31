@@ -2035,7 +2035,7 @@ impl App {
         if !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
             return;
         }
-        let playing = self.st.sound.sessions.iter().any(|s| s.playing && smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &s.exe));
+        let playing = self.st.sound.sessions.iter().any(|s| s.playing && same_browser(&c.aumid, &c.app, &c.exe, &s.exe));
         if playing {
             self.call_audio_seen = true;
             self.call_audio_stopped_at = None;
@@ -2544,12 +2544,38 @@ fn same_call_sender(c: &IncomingCall, aumid: &str, app: &str) -> bool {
     c.aumid == aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(aumid, app, "")
 }
 
+fn browser_family(aumid: &str, app: &str, exe: &str) -> Option<&'static str> {
+    let s = format!("{aumid} {app} {exe}").to_lowercase();
+    if s.contains("msedge") || s.contains("microsoft edge") {
+        Some("edge")
+    } else if s.contains("chrome") {
+        Some("chrome")
+    } else if s.contains("brave") {
+        Some("brave")
+    } else if s.contains("firefox") {
+        Some("firefox")
+    } else if s.contains("opera") {
+        Some("opera")
+    } else if s.contains("vivaldi") {
+        Some("vivaldi")
+    } else if s.contains("cốc cốc") || s.contains("coccoc") || s.contains("browser.exe") {
+        Some("coccoc")
+    } else if s.contains("arc.exe") {
+        Some("arc")
+    } else {
+        None
+    }
+}
+
+fn same_browser(aumid: &str, app: &str, exe: &str, other_exe: &str) -> bool {
+    browser_family(aumid, app, exe).is_some_and(|a| browser_family("", "", other_exe) == Some(a))
+}
+
 fn call_answered_by_device(now: &[String], prev: &[String], c: &IncomingCall) -> bool {
     now.iter().any(|m| {
-        !prev.iter().any(|p| p.eq_ignore_ascii_case(m))
-            && (smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, m)
-                || !c.exe.is_empty() && m.eq_ignore_ascii_case(&c.exe)
-                || !c.aumid.is_empty() && m.eq_ignore_ascii_case(&c.aumid))
+        let fresh = !prev.iter().any(|p| p.eq_ignore_ascii_case(m));
+        let matched = same_browser(&c.aumid, &c.app, &c.exe, m) || !c.exe.is_empty() && m.eq_ignore_ascii_case(&c.exe) || !c.aumid.is_empty() && m.eq_ignore_ascii_case(&c.aumid);
+        fresh && matched
     })
 }
 
