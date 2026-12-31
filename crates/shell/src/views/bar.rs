@@ -793,9 +793,9 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(36.0, |ui, r| {
                 let avatar = r.center(34.0, 34.0);
                 let sender = st.call_sender(call);
-                let face = call.face.as_ref().and_then(|fc| Some((st.icon(&format!("{}{}", crate::icons::FACE, fc.path))?, fc.round)));
-                if let Some((b, round)) = face {
-                    ui.p.image(&b, avatar, if round { avatar.h / 2.0 } else { avatar.h * 0.26 }, 1.0);
+                let face = call.face.as_ref().and_then(|fc| st.icon(&format!("{}{}", crate::icons::FACE, fc.path)));
+                if let Some(b) = face {
+                    ui.p.image(&b, avatar, avatar.h / 2.0, 1.0);
                 } else if !sender.is_empty() {
                     ui.picture(&IconRef::App(sender), avatar);
                 } else {
@@ -808,7 +808,7 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(12.0);
             let title = if call.caller.is_empty() { &call.app } else { &call.caller };
-            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&call.sub, 12.0, 600, None).0).clamp(130.0, 260.0).ceil() + 2.0;
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&call.sub, 12.0, 600, None).0).clamp(130.0, 280.0).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(&call.sub, rect(r.x, 31.0, r.w, 18.0), 12.0, 600, c.good);
