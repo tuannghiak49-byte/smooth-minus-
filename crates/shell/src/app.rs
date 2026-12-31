@@ -252,8 +252,8 @@ pub struct App {
     backdrop_stage: BackdropStage,
     /// Last call window (`hwnd:title`) the user already opened or dismissed, so it does not re-trigger.
     pub call_seen: Option<String>,
-    /// Consecutive polls without seeing an active call window (tolerates blinking browser tab titles).
-    call_misses: u8,
+    /// When a desktop call popup (like Zalo PC) was last seen missing, for a short wall-clock grace period.
+    call_lost_at: Option<Instant>,
     quit: bool,
 }
 
@@ -354,7 +354,7 @@ impl App {
             pins_were: vec![],
             backdrop_stage: BackdropStage::Idle,
             call_seen: None,
-            call_misses: 0,
+            call_lost_at: None,
             quit: false,
         };
         a.tidy();
@@ -1907,13 +1907,8 @@ impl App {
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
-                // If the notification behind a native app call disappeared, clear the call pill too.
-                // Browser web notifications auto-hide after ~5 s while the call is still ringing, so keep them.
-                let note_gone = |c: &IncomingCall| c.note_id.is_some_and(|id| !self.st.notes.iter().any(|n| n.id == id));
-                if self.st.call.as_ref().is_some_and(|c| note_gone(c) && !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe)) {
-                    self.st.call = None;
-                    self.dirty |= topic::PILL;
-                }
+                // Keep active toast-based calls even after Windows auto-hides the short-lived banner (~5 s);
+                // they clear on click/dismiss, on a missed/ended notification, or at the `CALL` timeout.
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 let call_face = self.st.call.as_ref().and_then(|c| c.face.as_ref().map(|f| f.path.as_str()));
@@ -1945,7 +1940,10 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(|c| c.aumid == n.aumid || c.aumid.is_empty()) {
+        let ended_match = |c: &IncomingCall| {
+            c.aumid == n.aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(&n.aumid, &n.app, "")
+        };
+        if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(ended_match) {
             self.st.call = None;
             self.dirty |= topic::PILL;
         }
@@ -2001,7 +1999,7 @@ impl App {
         }
         match wins::active_call() {
             Some(w) => {
-                self.call_misses = 0;
+                self.call_lost_at = None;
                 let key = format!("{}:{}", w.hwnd, w.title);
                 if self.call_seen.as_deref() == Some(key.as_str()) {
                     return;
@@ -2030,15 +2028,19 @@ impl App {
                     format!("{base_sub} · {app_name}")
                 };
                 if let Some(cur) = &mut self.st.call {
-                    if cur.hwnd == Some(w.hwnd) && cur.caller == caller && cur.sub == sub {
-                        cur.until = Instant::now() + CALL;
-                        return;
-                    }
-                    if cur.note_id.is_some() && cur.hwnd.is_none() && (cur.aumid == w.aumid || !w.exe.is_empty() && cur.exe.eq_ignore_ascii_case(&w.exe)) {
-                        cur.hwnd = Some(w.hwnd);
+                    let both_browsers = smooth_core::toast::is_browser_app(&cur.aumid, &cur.app, &cur.exe) && smooth_core::toast::is_browser_app(&w.aumid, &app_name, &w.exe);
+                    let same_source = cur.hwnd == Some(w.hwnd) || both_browsers || !w.aumid.is_empty() && cur.aumid == w.aumid || !w.exe.is_empty() && cur.exe.eq_ignore_ascii_case(&w.exe);
+                    if cur.note_id.is_some() && same_source {
+                        if cur.hwnd.is_none() {
+                            cur.hwnd = Some(w.hwnd);
+                        }
                         if cur.exe.is_empty() {
                             cur.exe = w.exe;
                         }
+                        cur.until = Instant::now() + CALL;
+                        return;
+                    }
+                    if cur.hwnd == Some(w.hwnd) && cur.caller == caller && cur.sub == sub {
                         cur.until = Instant::now() + CALL;
                         return;
                     }
@@ -2047,17 +2049,23 @@ impl App {
                 self.dirty |= topic::PILL;
             }
             None => {
-                self.call_misses = self.call_misses.saturating_add(1);
-                let limit = match &self.st.call {
-                    Some(c) if smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) => 6,
-                    _ => 2,
-                };
-                if self.call_misses >= limit {
-                    self.call_seen = None;
-                    if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some() && c.note_id.is_none()) {
-                        self.st.call = None;
-                        self.dirty |= topic::PILL;
+                let now = Instant::now();
+                let since = *self.call_lost_at.get_or_insert(now);
+                // Browser tabs blink titles and background tabs do not appear in the window title,
+                // so never drop a browser call on title disappearance unless the window itself closed.
+                let drop_call = self.st.call.as_ref().is_some_and(|c| {
+                    let Some(h) = c.hwnd else { return false };
+                    if !wins::exists(h) {
+                        return true;
                     }
+                    c.note_id.is_none() && !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && now.saturating_duration_since(since) >= Duration::from_secs(2)
+                });
+                if drop_call {
+                    self.st.call = None;
+                    self.call_seen = None;
+                    self.dirty |= topic::PILL;
+                } else if self.st.call.is_none() && now.saturating_duration_since(since) >= Duration::from_secs(2) {
+                    self.call_seen = None;
                 }
             }
         }
