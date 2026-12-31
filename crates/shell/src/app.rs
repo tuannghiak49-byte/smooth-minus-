@@ -262,6 +262,14 @@ pub struct App {
     call_audio_seen: bool,
     /// When the calling browser's audio session became inactive after previously playing a ringtone.
     call_audio_stopped_at: Option<Instant>,
+    /// Whether an incoming-call modal was observed inside the browser viewport (so dismissing it clears the pill).
+    call_dialog_seen: bool,
+    /// When the foreground Facebook/Messenger browser tab was first seen without a call modal.
+    call_no_modal_at: Option<Instant>,
+    /// Windows already open when the current call started (used to detect a newly opened web-call popup on answer).
+    call_known_wins: Vec<isize>,
+    /// An already-answered browser call window so `check_call_window` does not re-trigger on it.
+    call_answered_hwnd: Option<isize>,
     quit: bool,
 }
 
@@ -367,6 +375,10 @@ impl App {
             call_title_seen: false,
             call_audio_seen: false,
             call_audio_stopped_at: None,
+            call_dialog_seen: false,
+            call_no_modal_at: None,
+            call_known_wins: vec![],
+            call_answered_hwnd: None,
             quit: false,
         };
         a.tidy();
@@ -657,8 +669,9 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.check_call_window();
+                self.check_browser_call();
                 self.check_call_audio();
-                self.after(Tick::Look, if self.st.call.is_some() { 1000 } else { 2000 });
+                self.after(Tick::Look, if self.st.call.is_some() { 700 } else { 2000 });
             }
             Tick::Cover => taskbar::cover_again(),
             Tick::Tip => self.show_tip(),
@@ -1533,6 +1546,7 @@ impl App {
             self.refresh_backdrop_soon();
         }
         self.activated();
+        self.check_answered_popup();
         self.check_call_window();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
         if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
@@ -1978,14 +1992,19 @@ impl App {
                 label.into()
             };
             let matched_win = wins::active_call().filter(|w| !n.aumid.is_empty() && w.aumid == n.aumid);
+            let mut exe = matched_win.as_ref().map_or(String::new(), |w| w.exe.clone());
+            if exe.is_empty() {
+                exe = self.resolve_call_exe(&n.aumid, &n.app, &sub, n.link.as_deref());
+            }
             self.reset_call_watch();
             self.call_title_seen = matched_win.is_some();
+            self.call_known_wins = self.st.wins.iter().map(|w| w.hwnd).collect();
             self.st.call = Some(IncomingCall {
                 note_id: (n.id != 0).then_some(n.id),
                 hwnd: matched_win.as_ref().map(|w| w.hwnd),
                 app: n.app,
                 aumid: n.aumid,
-                exe: matched_win.map_or(String::new(), |w| w.exe),
+                exe,
                 caller,
                 sub,
                 face: n.face,
@@ -1993,7 +2012,7 @@ impl App {
                 until: Instant::now() + CALL,
             });
             self.sync_audio_watch();
-            self.after(Tick::Look, 1000);
+            self.after(Tick::Look, 250);
             self.dirty |= topic::PILL | topic::NOTES;
             return;
         }
@@ -2011,6 +2030,29 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
+    /// Infer the executable path of the running browser/app behind a call toast (e.g. `msedge.exe` for Facebook web).
+    fn resolve_call_exe(&self, aumid: &str, app: &str, sub: &str, link: Option<&str>) -> String {
+        if let Some(w) = self.st.wins.iter().find(|w| !aumid.is_empty() && w.aumid.eq_ignore_ascii_case(aumid)) {
+            return w.exe.clone();
+        }
+        if let Some(w) = self.st.wins.iter().find(|w| smooth_core::toast::same_browser(aumid, app, "", &w.exe)) {
+            return w.exe.clone();
+        }
+        let web = smooth_core::toast::is_web_call_hint(aumid, app, "", sub, link);
+        if web || !smooth_core::toast::is_call_app(aumid) && !smooth_core::toast::is_call_app(app) {
+            let browsers: Vec<&wins::Win> = self.st.wins.iter().filter(|w| smooth_core::toast::is_browser_app("", "", &w.exe)).collect();
+            if let Some(w) = browsers.iter().find(|w| {
+                let t = w.title.to_lowercase();
+                t.contains("facebook") || t.contains("messenger")
+            }) {
+                return w.exe.clone();
+            }
+            if let Some(w) = browsers.first() {
+                return w.exe.clone();
+            }
+        }
+        String::new()
+    }
     /// Keep WASAPI audio-session watching synced with Quick Sound, the Mixer, and ringing web calls.
     pub fn sync_audio_watch(&mut self) {
         let browser_call = self.st.call.as_ref().is_some_and(|c| smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe));
@@ -2025,6 +2067,82 @@ impl App {
         self.call_title_seen = false;
         self.call_audio_seen = false;
         self.call_audio_stopped_at = None;
+        self.call_dialog_seen = false;
+        self.call_no_modal_at = None;
+        self.call_known_wins.clear();
+    }
+    /// Clear a ringing web call when the browser opens a brand-new call popup window (after clicking Answer).
+    fn check_answered_popup(&mut self) {
+        let Some(c) = &self.st.call else { return };
+        if self.call_known_wins.is_empty() || !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
+            return;
+        }
+        let answered = self.st.wins.iter().find(|w| {
+            let is_new = !self.call_known_wins.contains(&w.hwnd);
+            let same_br = smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &w.exe);
+            let t = w.title.to_lowercase();
+            let call_ui = t.contains("messenger") || t.contains("facebook") || t.contains("cuộc gọi") || t.contains("call");
+            is_new && same_br && call_ui
+        });
+        if let Some(w) = answered {
+            self.call_answered_hwnd = Some(w.hwnd);
+            self.call_seen = Some(format!("{}:{}", w.hwnd, w.title));
+            self.st.call = None;
+            self.reset_call_watch();
+            self.sync_audio_watch();
+            self.dirty |= topic::PILL;
+        }
+    }
+    /// Inspect visible browser windows for Facebook/Messenger's incoming or missed-call modal dialog.
+    fn check_browser_call(&mut self) {
+        let Some(c) = &self.st.call else { return };
+        if !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
+            return;
+        }
+        let hwnds: Vec<isize> = self.st.wins.iter().filter(|w| !w.minimized && smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &w.exe)).map(|w| w.hwnd).collect();
+        if hwnds.is_empty() {
+            return;
+        }
+        match wins::browser_call_state(&hwnds) {
+            wins::BrowserCall::Ringing => {
+                self.call_dialog_seen = true;
+                self.call_no_modal_at = None;
+            }
+            wins::BrowserCall::Ended => {
+                self.st.call = None;
+                self.reset_call_watch();
+                self.sync_audio_watch();
+                self.dirty |= topic::PILL;
+            }
+            wins::BrowserCall::NoModal => {
+                let clear = if self.call_dialog_seen {
+                    true
+                } else {
+                    let fg = wins::root_owner(wins::foreground());
+                    let on_fb = hwnds.contains(&fg) && {
+                        let t = wins::title(fg).to_lowercase();
+                        t.contains("facebook") || t.contains("messenger")
+                    };
+                    if on_fb {
+                        let now = Instant::now();
+                        let since = *self.call_no_modal_at.get_or_insert(now);
+                        now.saturating_duration_since(since) >= Duration::from_secs(2)
+                    } else {
+                        self.call_no_modal_at = None;
+                        false
+                    }
+                };
+                if clear {
+                    self.st.call = None;
+                    self.reset_call_watch();
+                    self.sync_audio_watch();
+                    self.dirty |= topic::PILL;
+                }
+            }
+            wins::BrowserCall::Hidden => {
+                self.call_no_modal_at = None;
+            }
+        }
     }
     /// Clear a ringing web call automatically once the browser's ringtone audio stops playing.
     fn check_call_audio(&mut self) {
@@ -2035,7 +2153,7 @@ impl App {
         if !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
             return;
         }
-        let playing = self.st.sound.sessions.iter().any(|s| s.playing && same_browser(&c.aumid, &c.app, &c.exe, &s.exe));
+        let playing = self.st.sound.sessions.iter().any(|s| s.playing && smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &s.exe));
         if playing {
             self.call_audio_seen = true;
             self.call_audio_stopped_at = None;
@@ -2045,6 +2163,7 @@ impl App {
             if now.saturating_duration_since(stopped) >= Duration::from_secs(2) {
                 self.st.call = None;
                 self.reset_call_watch();
+                self.sync_audio_watch();
                 self.dirty |= topic::PILL;
             }
         }
@@ -2059,11 +2178,14 @@ impl App {
             }
             return;
         }
+        if self.call_answered_hwnd.is_some_and(|h| !wins::exists(h)) {
+            self.call_answered_hwnd = None;
+        }
         match wins::active_call() {
             Some(w) => {
                 self.call_lost_at = None;
                 let key = format!("{}:{}", w.hwnd, w.title);
-                if self.call_seen.as_deref() == Some(key.as_str()) {
+                if self.call_answered_hwnd == Some(w.hwnd) || self.call_seen.as_deref() == Some(key.as_str()) {
                     return;
                 }
                 let app_id = {
@@ -2111,8 +2233,10 @@ impl App {
                 }
                 self.reset_call_watch();
                 self.call_title_seen = true;
+                self.call_known_wins = self.st.wins.iter().map(|win| win.hwnd).collect();
                 self.st.call = Some(IncomingCall { note_id: None, hwnd: Some(w.hwnd), app: app_name, aumid: w.aumid, exe: w.exe, caller, sub, face: None, link: None, until: Instant::now() + CALL });
                 self.sync_audio_watch();
+                self.after(Tick::Look, 700);
                 self.dirty |= topic::PILL;
             }
             None => {
@@ -2128,7 +2252,7 @@ impl App {
                         // and has now stopped flashing for 6 seconds straight.
                         self.call_title_seen && gone_for >= Duration::from_secs(6)
                     } else {
-                        c.hwnd.is_some() && c.note_id.is_none() && gone_for >= Duration::from_secs(2)
+                        c.hwnd.is_some_and(|h| !wins::visible(h) || gone_for >= Duration::from_secs(2))
                     }
                 });
                 if drop_call {
@@ -2544,38 +2668,12 @@ fn same_call_sender(c: &IncomingCall, aumid: &str, app: &str) -> bool {
     c.aumid == aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(aumid, app, "")
 }
 
-fn browser_family(aumid: &str, app: &str, exe: &str) -> Option<&'static str> {
-    let s = format!("{aumid} {app} {exe}").to_lowercase();
-    if s.contains("msedge") || s.contains("microsoft edge") {
-        Some("edge")
-    } else if s.contains("chrome") {
-        Some("chrome")
-    } else if s.contains("brave") {
-        Some("brave")
-    } else if s.contains("firefox") {
-        Some("firefox")
-    } else if s.contains("opera") {
-        Some("opera")
-    } else if s.contains("vivaldi") {
-        Some("vivaldi")
-    } else if s.contains("cốc cốc") || s.contains("coccoc") || s.contains("browser.exe") {
-        Some("coccoc")
-    } else if s.contains("arc.exe") {
-        Some("arc")
-    } else {
-        None
-    }
-}
-
-fn same_browser(aumid: &str, app: &str, exe: &str, other_exe: &str) -> bool {
-    browser_family(aumid, app, exe).is_some_and(|a| browser_family("", "", other_exe) == Some(a))
-}
-
 fn call_answered_by_device(now: &[String], prev: &[String], c: &IncomingCall) -> bool {
     now.iter().any(|m| {
         let fresh = !prev.iter().any(|p| p.eq_ignore_ascii_case(m));
-        let matched = same_browser(&c.aumid, &c.app, &c.exe, m) || !c.exe.is_empty() && m.eq_ignore_ascii_case(&c.exe) || !c.aumid.is_empty() && m.eq_ignore_ascii_case(&c.aumid);
-        fresh && matched
+        let same_br = smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, m);
+        let same_id = !c.exe.is_empty() && m.eq_ignore_ascii_case(&c.exe) || !c.aumid.is_empty() && m.eq_ignore_ascii_case(&c.aumid);
+        fresh && (same_br || same_id)
     })
 }
 
