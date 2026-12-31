@@ -1,97 +1,85 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth - Thanh taskbar tùy biến cho Windows 11"></p>
-<h1 align="center">Smooth (Bản tùy chỉnh / Unofficial Fork)</h1>
-<p align="center">Bản mod dựa trên mã nguồn mở <a href="https://github.com/fursonek/smooth">fursonek/smooth</a> — thanh taskbar nổi dạng kính cho Windows 11 viết bằng Rust.</p>
-<p align="center">
-  <a href="https://github.com/tuannghiak49-byte/smooth-minus-/releases/latest"><strong>Tải xuống bản mới nhất</strong></a> ·
-  <a href="CHANGELOG.md">Nhật ký thay đổi</a> ·
-  <a href="https://github.com/fursonek/smooth">Dự án gốc (fursonek/smooth)</a>
-</p>
+# Smooth Minus
 
-> **Lưu ý về nguồn gốc & bản quyền:** Đây là bản tùy chỉnh không chính thức (fork) do `@tuannghiak49-byte` phát triển từ tháng 12/2026 dựa trên mã nguồn gốc **[Smooth 0.6.0](https://github.com/fursonek/smooth)** của **fursonek** và các cộng tác viên Smooth, tiếp tục phát hành theo giấy phép **GNU GPL v3.0**. Mọi lỗi phát sinh từ các tính năng tùy chỉnh của bản này vui lòng báo tại mục [Issues của kho này](https://github.com/tuannghiak49-byte/smooth-minus-/issues), không báo sang dự án gốc.
+**Smooth Minus** là phiên bản tùy biến và mở rộng từ dự án mã nguồn mở **Smooth 0.6.0** của [fursonek](https://github.com/fursonek/smooth), được viết bằng ngôn ngữ **Rust** dành cho Windows. Ứng dụng thay thế thanh tác vụ mặc định bằng các đảo kính nổi hiện đại cùng một **Viên thuốc trung tâm (Dynamic Island / Pill)** thích ứng theo thời gian thực.
 
-![Giao diện tối: Cài đặt nhanh, bảng chính và Start](docs/images/dark.jpg)
+---
 
-## Điểm khác biệt so với bản gốc 0.6.0
+## ✨ Tính năng nổi bật
 
-- **Đảo độc lập hiển thị pin thiết bị không dây (`Pin thiết bị`):**
-  - Bật/tắt và kéo-thả sắp xếp vị trí trong **Cài đặt → Thanh ứng dụng → Các đảo**.
-  - Tự ẩn gọn gàng khi chưa có thiết bị không dây nào kết nối và tự hiện lại theo thời gian thực ngay khi kết nối/ngắt thiết bị (`DeviceWatcher`).
-  - Tự nhận diện loại thiết bị theo mã phần cứng Bluetooth chuẩn (**Tai nghe, Loa, Chuột, Bàn phím, Tay cầm chơi game, Thiết bị không dây**), đọc pin Bluetooth chính xác theo `ContainerId` và hỗ trợ tay cầm không dây XInput (Xbox).
-  - Bấm vào đảo để mở pop-up xem chi tiết từng thiết bị đang kết nối gồm icon phân loại, tên, trạng thái, `%` pin và thanh pin trực quan (tự cảnh báo màu cam khi `≤ 25%` và đỏ khi `≤ 15%`).
-- **Tự động căn thẳng hàng chuẩn từng pixel trên mọi màn hình & DPI:** Căn chỉnh quang học theo thông số font thực tế (DirectWrite), khóa chung đường chân chữ cho toàn bộ chữ trên thanh trạng thái và các đảo phụ, đồng bộ kích thước icon và tắt làm tròn lệch trục cho biểu tượng hệ thống.
-- **Tùy chỉnh đổ bóng (0% – 100%):** Thanh trượt **Đổ bóng** trong **Cài đặt → Giao diện** (ngay dưới mục **Sắc độ**), áp dụng đồng bộ cho thanh taskbar, bảng kính, thẻ kéo từ Stash và hiệu ứng ảnh chụp màn hình bay vào viên thuốc; tự lưu vào `config.toml`.
-- **Kéo-thả file lên taskbar trực quan hơn:** Rê file qua thanh ứng dụng có phản hồi phóng to/sáng icon; giữ **0,4 giây** trên biểu tượng ứng dụng đang mở (hoặc ứng dụng đã ghim đang ẩn dưới khay hệ thống như Zalo) sẽ tự bung cửa sổ hoặc mở khung xem trước nhiều cửa sổ.
-- **Kết nối nhanh Bluetooth:** Trong **Cài đặt nhanh → Bluetooth**, bấm vào từng thiết bị sẽ mở rộng thẻ nút **Kết nối / Ngắt kết nối** trực tiếp kèm trạng thái **Đang kết nối… / Đang ngắt kết nối…** (hỗ trợ thiết bị âm thanh Bluetooth; thiết bị khác sẽ mở trang cài đặt Bluetooth của Windows).
-- **Cài đặt 1 chạm & khởi động nhanh:** Kèm công cụ **`CaiDatSmooth.bat`** giúp cài đè từ bản gốc trong 1 cú bấm, tùy chọn khởi động nhanh qua Task Scheduler (bỏ độ trễ 10–15 giây lúc mở máy) và tự đối chiếu đúng đường dẫn `smooth.exe` khi bật *Khởi động cùng Windows*.
-- **Tự cập nhật & ghi công bản mod đầy đủ (16 ngôn ngữ):** Nhận thông báo và cập nhật trực tiếp từ kho `tuannghiak49-byte/smooth-minus-` trong **Cài đặt → Giới thiệu**, hiển thị rõ mục **Bản mod & bản quyền** tự đổi ngôn ngữ theo giao diện.
+### 1. Thông báo cuộc gọi đến trên đảo chính (Pill)
 
-## Tính năng cốt lõi (từ Smooth gốc)
+* **Hỗ trợ ứng dụng máy tính:** Tự động bắt tức thì hộp gọi nổi của **Zalo PC** (đọc trực tiếp tên người gọi và trạng thái qua Windows UI Automation) cùng các ứng dụng gọi điện phổ biến như Teams, WhatsApp, Viber, Discord, Telegram…
+* **Hỗ trợ cuộc gọi trên trình duyệt web:** Nhận diện cuộc gọi **Facebook / Messenger** trên Microsoft Edge, Google Chrome, Brave, Firefox, Cốc Cốc…; giữ ổn định thông báo suốt thời gian đổ chuông.
+* **Tương tác & đồng bộ thông minh:** Hiển thị ảnh đại diện người gọi bo tròn kèm huy hiệu điện thoại xanh, nút **Mở** chuyển thẳng tới đúng cửa sổ đang gọi, và tự động ẩn khi bạn bấm **Chấp nhận / Từ chối**, đầu bên kia ngắt máy, micro/camera kích hoạt hoặc nhạc chuông dừng phát.
+* Có công tắc bật/tắt **Cuộc gọi đến** tại **Cài đặt → Thông báo** (tôn trọng chế độ *Không làm phiền* và *Tập trung*).
 
-Smooth thay thế thanh taskbar, Start menu, `Alt+Tab` và bảng Cài đặt nhanh bằng một file thực thi Rust gọn nhẹ, vẽ trực tiếp bằng Windows Compositor (không dùng trình duyệt nhúng, không chạy dịch vụ nền, không cần tài khoản).
+### 2. Giao diện kính thế hệ mới (Glass Style)
 
-- **Thanh đảo (Islands):** Ứng dụng, ngày giờ & thời tiết, RAM, CPU, ổ đĩa, mạng, giới hạn AI, GitHub, thời gian dùng máy, hình nền, pin thiết bị không dây, hiện màn hình nền — kéo thả để sắp xếp lại vị trí.
-- **Viên thuốc (Pill) & Bảng chính:** Hiển thị nhạc đang phát kèm sóng âm, hẹn giờ/tập trung, sự kiện sắp tới, thông báo, mã OTP đăng nhập, ảnh chụp màn hình kéo-thả nhanh và Stash lưu tạm.
-- **Bảng nhớ tạm (`Win+V`):** Xem trực tiếp văn bản, liên kết, mã màu, tệp và hình ảnh đã sao chép; hỗ trợ tìm kiếm và ghim mục dùng thường xuyên.
-- **Cài đặt nhanh (`Win+A`):** Wi-Fi, Bluetooth, âm thanh theo từng ứng dụng, độ sáng (kể cả màn hình rời), chế độ nguồn, bộ chọn màu và khay hệ thống (System Tray).
-- **An toàn cho taskbar gốc:** Lưu lại trạng thái taskbar trước khi ẩn và có tiến trình canh gác (`guard`) tự động khôi phục taskbar Windows nếu ứng dụng thoát hoặc gặp sự cố.
+* **3 chất liệu kính** trong **Cài đặt → Giao diện**:
+  * **Kính lỏng (`Liquid`):** Độ trong sâu trên cả nền Tối và nền Sáng, tăng độ sống động màu sắc nền xuyên qua kính, kết hợp lớp phản quang vòm đỉnh, viền khúc xạ 4 điểm và viền vát trong 3D.
+  * **Kính mờ (`Frosted`):** Độ trong cân bằng, ánh sáng dịu và viền kính sáng đều kiểu Acrylic.
+  * **Cổ điển (`Classic`):** Giao diện nhẹ nhàng, độ đục cao.
+* **Tùy chỉnh chi tiết:** Thanh trượt **Sắc độ**, **Phản quang** và **Đổ bóng** (`0% – 100%`) chạy thuần GPU qua Windows Compositor; tự động xả bộ đệm DWM (`HostBackdropBrush`) hai pha chống đọng bóng đen khi thu nhỏ cửa sổ.
 
-![Giao diện sáng: Thời tiết, bảng chính và Start](docs/images/light.jpg)
+### 3. Hệ thống đảo thông tin & tiện ích
 
-## Cài đặt & Sử dụng
+* **Icon pin Windows 11 mới:** Vẽ vector Direct2D sắc nét trên mọi DPI, co giãn mượt theo từng `%`, tự đổi màu theo trạng thái (Đang sạc xanh lá + tia sét, Tiết kiệm pin vàng cam, Pin yếu đỏ, Cắm nguồn không sạc có phích cắm).
+* **Đảo Pin thiết bị không dây:** Tự động phát hiện và hiển thị pin thời gian thực của tai nghe, loa, chuột, bàn phím Bluetooth và tay cầm XInput (Xbox), kèm cảnh báo pin yếu.
+* **Tùy chỉnh định dạng Ngày/tháng/năm:** Chọn giữa **Gọn**, **DD/MM/YYYY** hoặc **Đầy đủ** tại **Cài đặt → Chung**.
+* **Kéo-thả tệp lên taskbar:** Rê tệp qua biểu tượng ứng dụng để phóng to phản hồi và tự động bung cửa sổ (hỗ trợ cả ứng dụng đang ẩn dưới khay hệ thống).
+* **Kết nối nhanh Bluetooth:** Bấm trực tiếp vào từng thiết bị trong **Cài đặt nhanh → Bluetooth** để kết nối / ngắt kết nối ngay lập tức.
+* **Đa ngôn ngữ & Tự động cập nhật:** Hỗ trợ đầy đủ **16 ngôn ngữ** (bao gồm Tiếng Việt) và tự kiểm tra cập nhật trực tiếp từ kho `tuannghiak49-byte/smooth-minus-`.
 
-Yêu cầu: **Windows 11 (x64)**.
+---
 
-### Cách 1: Cài đặt nhanh 1 chạm (Khuyên dùng)
+## 💻 Yêu cầu hệ thống
 
-1. Tải cả 2 file **`smooth.exe`** và **`CaiDatSmooth.bat`** tại [trang phát hành mới nhất](https://github.com/tuannghiak49-byte/smooth-minus-/releases/latest) vào chung một thư mục (mặc định là `Downloads`).
+* **Windows 11** (khuyên dùng để có đầy đủ hiệu ứng kính `Trực tiếp / Live`) hoặc **Windows 10 x64 (22H2 trở lên)**.
+* Không yêu cầu tài khoản, không thu thập dữ liệu — toàn bộ cấu hình và dữ liệu cá nhân lưu cục bộ tại `%LOCALAPPDATA%\Smooth`.
+
+---
+
+## 📦 Cài đặt & Sử dụng
+
+### Cách 1: Cài đặt 1 chạm (Khuyên dùng)
+
+1. Tải cả 2 tệp **`smooth.exe`** và **`CaiDatSmooth.bat`** tại mục [Releases](https://github.com/tuannghiak49-byte/smooth-minus-/releases) vào chung một thư mục.
 2. Bấm đúp **`CaiDatSmooth.bat`** và chọn:
-   - **`[1]` Cài đặt / Cập nhật nhanh:** Tự đóng bản cũ (kể cả bản gốc `fursonek/smooth`), chép vào `%LOCALAPPDATA%\Programs\Smooth\smooth.exe`, cập nhật lối tắt và giữ nguyên toàn bộ cấu hình cũ.
-   - **`[2]` Cài đặt + Khởi động nhanh:** Cài xong tự đăng ký tác vụ trên Task Scheduler để bỏ độ trễ 10–15 giây lúc khởi động Windows (cần bấm **Yes** ở hộp thoại UAC).
-   - **`[3]` Khôi phục taskbar Windows gốc** / **`[4]` Gỡ cài đặt hoàn toàn** khi cần.
+   * **`[1]`** — Cài đặt chuẩn.
+   * **`[2]`** — Cài đặt + Khởi động nhanh cùng Windows (bỏ độ trễ 10–15 giây qua Task Scheduler).
 
-### Cách 2: Chạy trực tiếp hoặc dùng dòng lệnh
+### Cách 2: Chạy trực tiếp không cần cài
 
-1. Tải file **`smooth.exe`** tại [trang phát hành mới nhất](https://github.com/tuannghiak49-byte/smooth-minus-/releases/latest).
-2. Vì đây là bản tự biên dịch chưa có chữ ký số trả phí, lần đầu mở nếu Windows SmartScreen hiện bảng cảnh báo xanh (*Windows protected your PC*), hãy bấm **More info** → **Run anyway**.
-3. Các lệnh chạy nhanh:
+* Tải **`smooth.exe`** và mở trực tiếp.
+* Chạy với tham số `smooth.exe --try` nếu muốn dùng thử bên cạnh thanh taskbar gốc của Windows.
+* *(Nếu Windows SmartScreen hiện cảnh báo xanh ở lần đầu mở, chọn **More info** → **Run anyway**.)*
 
-```powershell
-smooth.exe --try        # Chạy thử bên cạnh taskbar gốc, không chiếm phím tắt
-smooth.exe              # Chạy trực tiếp
-smooth.exe --install    # Cài vào %LOCALAPPDATA%\Programs\Smooth, tạo lối tắt & cập nhật Startup
-smooth.exe --quit       # Thoát ứng dụng đang chạy
-smooth.exe --restore    # Khôi phục taskbar gốc của Windows nếu cần
-smooth.exe --uninstall  # Gỡ cài đặt hoàn toàn
-```
+### Cách cập nhật từ bản cũ
 
-### Cập nhật phiên bản mới
+* Mở **Cài đặt → Giới thiệu → Tìm kiếm phiên bản mới** để tải và nâng cấp trực tiếp ngay trong ứng dụng.
 
-Nếu bạn đã cài từ bản `0.6.1` trở lên, chỉ cần mở **Cài đặt → Giới thiệu → Tìm kiếm phiên bản mới** để tải và cập nhật trực tiếp ngay trong ứng dụng.
+---
 
-## Quyền riêng tư & Cập nhật
+## 🛠️ Biên dịch từ mã nguồn
 
-Ứng dụng không thu thập dữ liệu đo từ xa và không yêu cầu tài khoản. Các kết nối mạng chỉ thực hiện khi được bật:
+Yêu cầu đã cài đặt [Rust](https://rustup.rs/) (toolchain `stable-x86_64-pc-windows-msvc`):
 
-| Tính năng | Đích kết nối |
-|---|---|
-| Kiểm tra phiên bản mới | [GitHub Releases của kho bản mod](https://github.com/tuannghiak49-byte/smooth-minus-/releases) (có thể tắt trong *Cài đặt → Giới thiệu*) |
-| Thời tiết | [Open-Meteo](https://open-meteo.com) (chỉ khi bạn chọn địa điểm) |
-| Hoạt động GitHub / Lịch `.ics` / Giới hạn AI | Chỉ khi bạn tự nhập tên tài khoản hoặc đường dẫn |
+```bash
+# Kiểm tra định dạng, clippy và chạy test
+cargo fmt --all --check
+cargo clippy --workspace --all-targets
+cargo test --workspace
 
-## Tự biên dịch từ mã nguồn
-
-Cài đặt [Rust](https://rustup.rs) và Visual Studio C++ Build Tools, sau đó chạy tại thư mục gốc:
-
-```powershell
+# Biên dịch bản phát hành (Release)
 cargo build --release -p smooth-shell
 ```
 
-File đầu ra nằm tại `target\release\smooth.exe`.
+Tệp thực thi sau khi biên dịch nằm tại `target/release/smooth.exe`.
 
-## Giấy phép & Ghi công tác giả
+---
 
-- Mã nguồn gốc thuộc bản quyền của **fursonek** và **[Smooth contributors](https://github.com/fursonek/smooth)**, phát hành theo giấy phép **[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)**.
-- Các bản chỉnh sửa trong kho này (từ tháng 12/2026) bởi **tuannghiak49-byte** tiếp tục tuân thủ và phát hành theo cùng giấy phép **[GNU GPL v3.0](LICENSE)**.
-- Các crate `smooth-motion`, `smooth-shapes` và `smooth-compose` giữ nguyên giấy phép gốc MIT / Apache-2.0.
-- Dữ liệu thời tiết được cung cấp bởi [Open-Meteo](https://open-meteo.com) theo giấy phép CC BY 4.0.
-- Đây là dự án mã nguồn mở độc lập, không liên kết hoặc được bảo trợ bởi Microsoft. Windows là thương hiệu của Microsoft.
+## 🙏 Ghi nhận & Bản quyền
+
+* Dựa trên mã nguồn gốc **Smooth 0.6.0** của **[fursonek](https://github.com/fursonek/smooth)**.
+* Tùy chỉnh và phát triển tiếp bởi **[tuannghiak49-byte](https://github.com/tuannghiak49-byte/smooth-minus-)**.
+* Phát hành theo giấy phép phần mềm tự do **GPL-3.0**. Dự án độc lập, không liên kết với Microsoft.
