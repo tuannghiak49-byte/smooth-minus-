@@ -330,7 +330,7 @@ impl App {
             }
             Act::Mixer => {
                 self.st.mixer ^= true;
-                let _ = self.to.audio.send(audio::Cmd::Watch(self.st.mixer));
+                self.sync_audio_watch();
                 self.dirty |= topic::SOUND;
             }
             Act::Mute => {
@@ -510,6 +510,7 @@ impl App {
     }
     fn dismiss_call(&mut self) {
         let Some(c) = self.st.call.take() else { return };
+        self.reset_call_watch();
         if let Some(h) = c.hwnd {
             self.call_seen = Some(format!("{h}:{}", wins::title(h)));
         }
@@ -520,6 +521,7 @@ impl App {
     }
     fn open_call(&mut self, at: At) {
         let Some(c) = self.st.call.take() else { return };
+        self.reset_call_watch();
         if let Some(h) = c.hwnd {
             self.call_seen = Some(format!("{h}:{}", wins::title(h)));
         }

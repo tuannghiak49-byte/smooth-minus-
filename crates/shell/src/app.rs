@@ -250,10 +250,18 @@ pub struct App {
     pins_were: Vec<String>,
     /// Two-phase DWM host-backdrop reset state after a window minimizes or hides.
     backdrop_stage: BackdropStage,
+    /// Whether `audio::Cmd::Watch(true)` is currently active (for Quick Sound, Mixer, or a ringing browser call).
+    watching_audio: bool,
     /// Last call window (`hwnd:title`) the user already opened or dismissed, so it does not re-trigger.
     pub call_seen: Option<String>,
-    /// When a desktop call popup (like Zalo PC) was last seen missing, for a short wall-clock grace period.
+    /// When an active call window was last seen missing, for a short wall-clock grace period.
     call_lost_at: Option<Instant>,
+    /// Whether the current call was ever observed in a browser window's title (to clear once blinking stops).
+    call_title_seen: bool,
+    /// Whether the calling browser has been observed outputting ringtone audio via WASAPI.
+    call_audio_seen: bool,
+    /// When the calling browser's audio session became inactive after previously playing a ringtone.
+    call_audio_stopped_at: Option<Instant>,
     quit: bool,
 }
 
@@ -353,8 +361,12 @@ impl App {
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
             backdrop_stage: BackdropStage::Idle,
+            watching_audio: false,
             call_seen: None,
             call_lost_at: None,
+            call_title_seen: false,
+            call_audio_seen: false,
+            call_audio_stopped_at: None,
             quit: false,
         };
         a.tidy();
@@ -557,6 +569,7 @@ impl App {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
         }
+        self.sync_audio_watch();
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
         let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
@@ -611,6 +624,7 @@ impl App {
                 let now = Instant::now();
                 if self.st.call.as_ref().is_some_and(|c| c.until <= now) {
                     self.st.call = None;
+                    self.reset_call_watch();
                 }
                 if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
                     self.st.toast = None;
@@ -643,6 +657,7 @@ impl App {
             Tick::Look => {
                 self.look_around();
                 self.check_call_window();
+                self.check_call_audio();
                 self.after(Tick::Look, if self.st.call.is_some() { 1000 } else { 2000 });
             }
             Tick::Cover => taskbar::cover_again(),
@@ -1020,6 +1035,7 @@ impl App {
                     if turned && self.bubble.1.volume(Instant::now()) {
                         self.instead_of_bubble();
                     }
+                    self.check_call_audio();
                 }
             }
             Msg::Net(n) => {
@@ -1041,7 +1057,12 @@ impl App {
                 }
             }
             Msg::InUse(v) => {
-                st.in_use = v;
+                let prev = std::mem::replace(&mut st.in_use, v);
+                if st.call.as_ref().is_some_and(|c| call_answered_by_device(&st.in_use.microphone, &prev.microphone, c) || call_answered_by_device(&st.in_use.camera, &prev.camera, c)) {
+                    st.call = None;
+                    self.reset_call_watch();
+                    self.dirty |= topic::PILL;
+                }
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
@@ -1774,8 +1795,7 @@ impl App {
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
         self.st.mixer = false;
-        let watch = matches!(w, What::Quick(Quick::Sound));
-        let _ = self.to.audio.send(audio::Cmd::Watch(watch));
+        self.sync_audio_watch();
         match w {
             What::Start => {
                 self.st.drafts.insert(Field::Search, TextBox::default());
@@ -1843,7 +1863,8 @@ impl App {
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {
             self.set(|c| c.general.welcomed = true);
         }
-        let _ = self.to.audio.send(audio::Cmd::Watch(false));
+        self.st.mixer = false;
+        self.sync_audio_watch();
         self.focus = None;
         self.soft = false;
         self.switch_cursor = None;
@@ -1940,10 +1961,9 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        let ended_match =
-            |c: &IncomingCall| c.aumid == n.aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(&n.aumid, &n.app, "");
-        if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(ended_match) {
+        if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(|c| same_call_sender(c, &n.aumid, &n.app)) {
             self.st.call = None;
+            self.reset_call_watch();
             self.dirty |= topic::PILL;
         }
         if self.st.cfg.alerts.calls && !self.quiet() && (n.call || smooth_core::toast::is_call_text(&n.title, &n.body)) {
@@ -1958,6 +1978,8 @@ impl App {
                 label.into()
             };
             let matched_win = wins::active_call().filter(|w| !n.aumid.is_empty() && w.aumid == n.aumid);
+            self.reset_call_watch();
+            self.call_title_seen = matched_win.is_some();
             self.st.call = Some(IncomingCall {
                 note_id: (n.id != 0).then_some(n.id),
                 hwnd: matched_win.as_ref().map(|w| w.hwnd),
@@ -1970,6 +1992,8 @@ impl App {
                 link: n.link,
                 until: Instant::now() + CALL,
             });
+            self.sync_audio_watch();
+            self.after(Tick::Look, 1000);
             self.dirty |= topic::PILL | topic::NOTES;
             return;
         }
@@ -1987,11 +2011,50 @@ impl App {
             self.dirty |= topic::NOTES;
         }
     }
+    /// Keep WASAPI audio-session watching synced with Quick Sound, the Mixer, and ringing web calls.
+    pub fn sync_audio_watch(&mut self) {
+        let browser_call = self.st.call.as_ref().is_some_and(|c| smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe));
+        let want = self.st.mixer || matches!(self.panel(), Some(What::Quick(Quick::Sound))) || browser_call;
+        if want != self.watching_audio {
+            self.watching_audio = want;
+            let _ = self.to.audio.send(audio::Cmd::Watch(want));
+        }
+    }
+    pub fn reset_call_watch(&mut self) {
+        self.call_lost_at = None;
+        self.call_title_seen = false;
+        self.call_audio_seen = false;
+        self.call_audio_stopped_at = None;
+    }
+    /// Clear a ringing web call automatically once the browser's ringtone audio stops playing.
+    fn check_call_audio(&mut self) {
+        if !self.watching_audio {
+            return;
+        }
+        let Some(c) = &self.st.call else { return };
+        if !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
+            return;
+        }
+        let playing = self.st.sound.sessions.iter().any(|s| s.playing && smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &s.exe));
+        if playing {
+            self.call_audio_seen = true;
+            self.call_audio_stopped_at = None;
+        } else if self.call_audio_seen {
+            let now = Instant::now();
+            let stopped = *self.call_audio_stopped_at.get_or_insert(now);
+            if now.saturating_duration_since(stopped) >= Duration::from_secs(2) {
+                self.st.call = None;
+                self.reset_call_watch();
+                self.dirty |= topic::PILL;
+            }
+        }
+    }
     /// Poll visible call popups (Zalo PC, ringing Messenger/Facebook browser tabs) and keep the pill synced.
     fn check_call_window(&mut self) {
         if !self.st.cfg.alerts.calls || self.quiet() {
             if self.st.call.as_ref().is_some_and(|c| c.hwnd.is_some()) {
                 self.st.call = None;
+                self.reset_call_watch();
                 self.dirty |= topic::PILL;
             }
             return;
@@ -2036,34 +2099,44 @@ impl App {
                         if cur.exe.is_empty() {
                             cur.exe = w.exe;
                         }
+                        self.call_title_seen = true;
                         cur.until = Instant::now() + CALL;
                         return;
                     }
                     if cur.hwnd == Some(w.hwnd) && cur.caller == caller && cur.sub == sub {
+                        self.call_title_seen = true;
                         cur.until = Instant::now() + CALL;
                         return;
                     }
                 }
+                self.reset_call_watch();
+                self.call_title_seen = true;
                 self.st.call = Some(IncomingCall { note_id: None, hwnd: Some(w.hwnd), app: app_name, aumid: w.aumid, exe: w.exe, caller, sub, face: None, link: None, until: Instant::now() + CALL });
+                self.sync_audio_watch();
                 self.dirty |= topic::PILL;
             }
             None => {
                 let now = Instant::now();
                 let since = *self.call_lost_at.get_or_insert(now);
-                // Browser tabs blink titles and background tabs do not appear in the window title,
-                // so never drop a browser call on title disappearance unless the window itself closed.
+                let gone_for = now.saturating_duration_since(since);
                 let drop_call = self.st.call.as_ref().is_some_and(|c| {
-                    let Some(h) = c.hwnd else { return false };
-                    if !wins::exists(h) {
+                    if c.hwnd.is_some_and(|h| !wins::exists(h)) {
                         return true;
                     }
-                    c.note_id.is_none() && !smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && now.saturating_duration_since(since) >= Duration::from_secs(2)
+                    if smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) {
+                        // Only clear via title absence if the tab title actually flashed a call earlier
+                        // and has now stopped flashing for 6 seconds straight.
+                        self.call_title_seen && gone_for >= Duration::from_secs(6)
+                    } else {
+                        c.hwnd.is_some() && c.note_id.is_none() && gone_for >= Duration::from_secs(2)
+                    }
                 });
                 if drop_call {
                     self.st.call = None;
                     self.call_seen = None;
+                    self.reset_call_watch();
                     self.dirty |= topic::PILL;
-                } else if self.st.call.is_none() && now.saturating_duration_since(since) >= Duration::from_secs(2) {
+                } else if self.st.call.is_none() && gone_for >= Duration::from_secs(2) {
                     self.call_seen = None;
                 }
             }
@@ -2348,6 +2421,7 @@ impl App {
         }
         if !now.alerts.calls && self.st.call.is_some() {
             self.st.call = None;
+            self.reset_call_watch();
         }
         if was.weather.town != now.weather.town {
             self.st.weather = None;
@@ -2464,6 +2538,19 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+fn same_call_sender(c: &IncomingCall, aumid: &str, app: &str) -> bool {
+    c.aumid == aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(aumid, app, "")
+}
+
+fn call_answered_by_device(now: &[String], prev: &[String], c: &IncomingCall) -> bool {
+    now.iter().any(|m| {
+        !prev.iter().any(|p| p.eq_ignore_ascii_case(m))
+            && (smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, m)
+                || !c.exe.is_empty() && m.eq_ignore_ascii_case(&c.exe)
+                || !c.aumid.is_empty() && m.eq_ignore_ascii_case(&c.aumid))
+    })
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {
