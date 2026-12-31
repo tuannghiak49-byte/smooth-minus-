@@ -511,6 +511,7 @@ impl App {
     fn dismiss_call(&mut self) {
         let Some(c) = self.st.call.take() else { return };
         self.reset_call_watch();
+        self.sync_audio_watch();
         if let Some(h) = c.hwnd {
             self.call_seen = Some(format!("{h}:{}", wins::title(h)));
         }
@@ -522,6 +523,7 @@ impl App {
     fn open_call(&mut self, at: At) {
         let Some(c) = self.st.call.take() else { return };
         self.reset_call_watch();
+        self.sync_audio_watch();
         if let Some(h) = c.hwnd {
             self.call_seen = Some(format!("{h}:{}", wins::title(h)));
         }
@@ -537,8 +539,9 @@ impl App {
         let sender = self.st.call_sender(&c);
         if let Some(h) = self.find_call_window(&c, &sender) {
             self.close(false);
-            if !sender.is_empty() {
-                self.poke(&sender, Poke::Hop(STEP));
+            let owner = self.st.owner.get(&h).cloned().unwrap_or(sender);
+            if !owner.is_empty() {
+                self.poke(&owner, Poke::Hop(STEP));
             }
             wins::activate(h);
             return;
@@ -550,28 +553,45 @@ impl App {
         }
     }
     /// Pick the exact window holding an incoming call (e.g. the Chrome/Edge window with Messenger/Facebook).
+    /// Never jumps to an unrelated desktop app such as Zalo when clicking a browser call.
     fn find_call_window(&self, c: &IncomingCall, sender: &str) -> Option<isize> {
         let caller = c.caller.to_lowercase();
         let owned = |w: &wins::Win| !sender.is_empty() && self.st.owner.get(&w.hwnd).is_some_and(|o| o == sender);
         let same_exe = |w: &wins::Win| !c.exe.is_empty() && w.exe.eq_ignore_ascii_case(&c.exe);
-        let matching: Vec<&wins::Win> = self.st.wins.iter().filter(|w| owned(w) || same_exe(w)).collect();
-        let pool: Vec<&wins::Win> = if matching.is_empty() { self.st.wins.iter().collect() } else { matching };
+        let same_aumid = |w: &wins::Win| !c.aumid.is_empty() && w.aumid.eq_ignore_ascii_case(&c.aumid);
+        let same_br = |w: &wins::Win| smooth_core::toast::same_browser(&c.aumid, &c.app, &c.exe, &w.exe);
+        let matching: Vec<&wins::Win> = self.st.wins.iter().filter(|w| owned(w) || same_exe(w) || same_aumid(w) || same_br(w)).collect();
+        let web_call = smooth_core::toast::is_web_call_hint(&c.aumid, &c.app, &c.exe, &c.sub, c.link.as_deref());
+        let ctx = format!("{} {} {} {} {}", c.aumid, c.app, c.exe, c.caller, c.sub).to_lowercase();
+        let pool: Vec<&wins::Win> = if !matching.is_empty() {
+            matching
+        } else if web_call || !ctx.contains("zalo") {
+            self.st.wins.iter().filter(|w| smooth_core::toast::is_browser_app("", "", &w.exe)).collect()
+        } else {
+            self.st.wins.iter().collect()
+        };
+        if pool.is_empty() {
+            return None;
+        }
         // 1. A window whose title is actively ringing or mentions the caller.
         if let Some(w) = pool.iter().find(|w| smooth_core::toast::is_call_text(&w.title, "")) {
             return Some(w.hwnd);
         }
-        if let Some(w) = pool.iter().find(|w| caller.len() >= 3 && w.title.to_lowercase().contains(&caller)) {
+        if let Some(w) = pool.iter().find(|w| caller.len() >= 3 && !smooth_core::toast::is_call_text(&caller, "") && w.title.to_lowercase().contains(&caller)) {
             return Some(w.hwnd);
         }
-        // 2. For web calls in a browser with several windows, prefer the window showing Facebook / Messenger / Zalo.
-        const WEB_HINTS: &[&str] = &["messenger", "facebook", "zalo", "whatsapp", "teams", "meet", "discord", "telegram"];
-        let ctx = format!("{} {} {}", c.app, c.caller, c.sub).to_lowercase();
+        // 2. Prefer a browser window showing Facebook / Messenger / the mentioned web service.
+        const WEB_HINTS: &[&str] = &["messenger", "facebook", "whatsapp", "teams", "meet", "discord", "telegram"];
         for &hint in WEB_HINTS.iter().filter(|&&h| ctx.contains(h)) {
             if let Some(w) = pool.iter().find(|w| w.title.to_lowercase().contains(hint)) {
                 return Some(w.hwnd);
             }
         }
-        pool.iter().find(|w| WEB_HINTS.iter().any(|&h| w.title.to_lowercase().contains(h))).map(|w| w.hwnd)
+        if let Some(w) = pool.iter().find(|w| ["messenger", "facebook"].iter().any(|&h| w.title.to_lowercase().contains(h))) {
+            return Some(w.hwnd);
+        }
+        // 3. Fall back to the frontmost window of that browser/app itself (e.g. when Facebook is in a background tab).
+        Some(pool[0].hwnd)
     }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
