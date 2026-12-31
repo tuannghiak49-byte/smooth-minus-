@@ -71,7 +71,7 @@ pub fn incoming_call(xml: &str) -> bool {
 }
 
 fn call_ended(lower: &str) -> bool {
-    const IGNORED_A: &[&str] = &["missed", "nhỡ", "ended", "kết thúc", "declined", "từ chối", "canceled", "cancelled", "đã hủy", "hủy bỏ"];
+    const IGNORED_A: &[&str] = &["missed", "nhỡ", "bỏ lỡ", "lỡ cuộc gọi", "ended", "kết thúc", "declined", "từ chối", "canceled", "cancelled", "đã hủy", "hủy bỏ"];
     const IGNORED_B: &[&str] = &["voicemail", "thư thoại", "no answer", "không trả lời", "called you", "đã gọi"];
     IGNORED_A.iter().chain(IGNORED_B).any(|&w| lower.contains(w))
 }
@@ -92,14 +92,19 @@ pub fn is_call_text(title: &str, body: &str) -> bool {
     if combined.trim().is_empty() || call_ended(&combined) {
         return false;
     }
-    const CALLS_A: &[&str] = &["đang gọi", "gọi cho bạn", "cuộc gọi đến", "cuộc gọi thoại", "cuộc gọi video", "cuộc gọi âm thanh", "cuộc gọi từ", "cuộc gọi zalo"];
-    const CALLS_B: &[&str] = &["bắt đầu cuộc gọi", "mời tham gia cuộc gọi", "is calling", "calling you", "calling...", "calling…", "incoming call", "incoming video", "incoming audio"];
-    const CALLS_C: &[&str] = &["incoming voice", "video call from", "audio call from", "voice call from", "video chat from", "audio chat from", "zalo call", "eingehender anruf"];
-    const CALLS_D: &[&str] = &["appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida", "входящий вызов", "着信", "수신 전화", "来电", "來電"];
-    CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).any(|&w| combined.contains(w))
+    let exact = |s: &str| matches!(s.trim().to_lowercase().as_str(), "cuộc gọi" | "gọi điện" | "call" | "calling");
+    if exact(title) || body.lines().any(exact) {
+        return true;
+    }
+    const CALLS_A: &[&str] = &["đang gọi", "gọi cho bạn", "gọi video", "gọi thoại", "gọi điện", "gọi âm thanh", "đổ chuông", "cuộc gọi đến", "cuộc gọi thoại", "cuộc gọi video"];
+    const CALLS_B: &[&str] = &["cuộc gọi âm thanh", "cuộc gọi từ", "cuộc gọi zalo", "cuộc gọi messenger", "cuộc gọi facebook", "cuộc gọi trên messenger", "cuộc gọi nhóm", "một cuộc gọi"];
+    const CALLS_C: &[&str] = &["bắt đầu cuộc gọi", "tham gia cuộc gọi", "is calling", "calling you", "calling...", "calling…", "incoming call", "incoming video", "incoming audio"];
+    const CALLS_D: &[&str] = &["incoming voice", "video call", "audio call", "voice call", "group call", "video chat", "audio chat", "started a call", "zalo call", "eingehender anruf"];
+    const CALLS_E: &[&str] = &["appel entrant", "llamada entrante", "chiamata in arrivo", "połączenie przychodzące", "chamada recebida", "входящий вызов", "着信", "수신 전화", "来电", "來電"];
+    CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).chain(CALLS_E).any(|&w| combined.contains(w))
 }
 
-/// Whether the sender belongs to a web browser (Chrome, Edge, Brave, Firefox, Cốc Cốc, etc.).
+/// Whether the sender belongs to a web browser or browser web app (Edge, Chrome, Brave, Firefox, Cốc Cốc, etc.).
 pub fn is_browser_app(aumid: &str, app: &str, exe: &str) -> bool {
     let s = format!("{aumid} {app} {exe}").to_lowercase();
     const BROWSERS: &[&str] = &["msedge", "microsoft edge", "chrome", "brave", "firefox", "opera", "vivaldi", "cốc cốc", "coccoc", "browser.exe", "arc.exe"];
@@ -315,6 +320,11 @@ mod tests {
         assert!(is_call_ended_text("Messenger", "Cuộc gọi nhỡ từ Minh"));
         assert!(is_call_ended_text("Facebook", "You missed a call from John"));
         assert!(!is_call_ended_text("Messenger", "Minh đang gọi cho bạn"));
+        assert!(is_call_text("Cuộc gọi đến", "Đỗ đang gọi bạn. Hãy nhấp để trả lời."));
+        assert!(is_call_text("Ntn", "Ntn gọi video cho bạn"));
+        assert!(is_call_text("Ntn", "Ntn đã bắt đầu một cuộc gọi"));
+        assert!(is_call_text("Ntn", "Video call\nfacebook.com"));
+        assert!(!is_call_text("Messenger", "Bạn đã bỏ lỡ cuộc gọi từ Minh"));
         assert!(is_browser_app("MSEdge", "Microsoft Edge", ""));
         assert!(!is_browser_app("Zalo", "Zalo", r"C:\Users\me\AppData\Local\Programs\Zalo\Zalo.exe"));
     }
