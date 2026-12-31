@@ -1940,9 +1940,8 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        let ended_match = |c: &IncomingCall| {
-            c.aumid == n.aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(&n.aumid, &n.app, "")
-        };
+        let ended_match =
+            |c: &IncomingCall| c.aumid == n.aumid || c.aumid.is_empty() || smooth_core::toast::is_browser_app(&c.aumid, &c.app, &c.exe) && smooth_core::toast::is_browser_app(&n.aumid, &n.app, "");
         if smooth_core::toast::is_call_ended_text(&n.title, &n.body) && self.st.call.as_ref().is_some_and(ended_match) {
             self.st.call = None;
             self.dirty |= topic::PILL;
