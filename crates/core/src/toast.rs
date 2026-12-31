@@ -71,7 +71,7 @@ pub fn incoming_call(xml: &str) -> bool {
 }
 
 fn call_ended(lower: &str) -> bool {
-    const IGNORED_A: &[&str] = &["missed", "nhỡ", "bỏ lỡ", "lỡ cuộc gọi", "ended", "kết thúc", "declined", "từ chối", "canceled", "cancelled", "đã hủy", "hủy bỏ"];
+    const IGNORED_A: &[&str] = &["missed", "nhỡ", "bỏ lỡ", "lỡ cuộc gọi", "lỡ một cuộc gọi", "ended", "kết thúc", "declined", "từ chối", "canceled", "cancelled", "đã hủy", "hủy bỏ"];
     const IGNORED_B: &[&str] = &["voicemail", "thư thoại", "no answer", "không trả lời", "called you", "đã gọi"];
     IGNORED_A.iter().chain(IGNORED_B).any(|&w| lower.contains(w))
 }
@@ -104,11 +104,54 @@ pub fn is_call_text(title: &str, body: &str) -> bool {
     CALLS_A.iter().chain(CALLS_B).chain(CALLS_C).chain(CALLS_D).chain(CALLS_E).any(|&w| combined.contains(w))
 }
 
+/// Identifies the browser family behind a notification, window, or audio session (`"edge"`, `"chrome"`, etc.).
+pub fn browser_family(aumid: &str, app: &str, exe: &str) -> Option<&'static str> {
+    let s = format!("{aumid} {app} {exe}").to_lowercase();
+    if s.contains("msedge") || s.contains("microsoft edge") || s.contains("microsoftedge") || s.contains("microsoft.edge") {
+        Some("edge")
+    } else if s.contains("chrome") {
+        Some("chrome")
+    } else if s.contains("brave") {
+        Some("brave")
+    } else if s.contains("firefox") || s.contains("mozilla") {
+        Some("firefox")
+    } else if s.contains("opera") {
+        Some("opera")
+    } else if s.contains("vivaldi") {
+        Some("vivaldi")
+    } else if s.contains("cốc cốc") || s.contains("coccoc") || s.contains("browser.exe") {
+        Some("coccoc")
+    } else if s.contains("arc.exe") {
+        Some("arc")
+    } else {
+        None
+    }
+}
+
 /// Whether the sender belongs to a web browser or browser web app (Edge, Chrome, Brave, Firefox, Cốc Cốc, etc.).
 pub fn is_browser_app(aumid: &str, app: &str, exe: &str) -> bool {
-    let s = format!("{aumid} {app} {exe}").to_lowercase();
-    const BROWSERS: &[&str] = &["msedge", "microsoft edge", "chrome", "brave", "firefox", "opera", "vivaldi", "cốc cốc", "coccoc", "browser.exe", "arc.exe"];
-    BROWSERS.iter().any(|&b| s.contains(b))
+    browser_family(aumid, app, exe).is_some()
+}
+
+/// Whether a browser call notification/window matches a process path (`exe`) of the same browser.
+pub fn same_browser(aumid: &str, app: &str, exe: &str, other_exe: &str) -> bool {
+    browser_family(aumid, app, exe).is_some_and(|a| browser_family("", "", other_exe) == Some(a))
+}
+
+/// Whether a call notification likely came from a web site inside a browser (even if Windows gave a site-specific AUMID).
+pub fn is_web_call_hint(aumid: &str, app: &str, exe: &str, sub: &str, link: Option<&str>) -> bool {
+    if is_browser_app(aumid, app, exe) {
+        return true;
+    }
+    if link.is_some_and(|l| l.starts_with("http://") || l.starts_with("https://")) {
+        return true;
+    }
+    let id = aumid.to_lowercase();
+    if id.starts_with("http://") || id.starts_with("https://") || id.contains("facebook.com") || id.contains("messenger.com") {
+        return true;
+    }
+    let body = sub.to_lowercase();
+    body.contains("nhấp để trả lời") || body.contains("click to answer") || body.contains("facebook.com") || body.contains("messenger.com")
 }
 
 /// Whether `exe` belongs to a desktop calling/chat app (Zalo, Messenger, Teams, WhatsApp, etc.).
@@ -325,7 +368,13 @@ mod tests {
         assert!(is_call_text("Ntn", "Ntn đã bắt đầu một cuộc gọi"));
         assert!(is_call_text("Ntn", "Video call\nfacebook.com"));
         assert!(!is_call_text("Messenger", "Bạn đã bỏ lỡ cuộc gọi từ Minh"));
+        assert!(is_call_ended_text("Cuộc gọi nhỡ", "Bạn đã lỡ một cuộc gọi từ Quyên Đỗ"));
         assert!(is_browser_app("MSEdge", "Microsoft Edge", ""));
+        assert!(is_browser_app("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", "", ""));
+        assert!(same_browser("Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", "", "", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
+        assert!(same_browser("MSEdge", "Microsoft Edge", "", r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"));
+        assert!(!same_browser("MSEdge", "Microsoft Edge", "", r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        assert!(is_web_call_hint("https://www.facebook.com", "Facebook", "", "Đỗ đang gọi bạn. Hãy nhấp để trả lời.", None));
         assert!(!is_browser_app("Zalo", "Zalo", r"C:\Users\me\AppData\Local\Programs\Zalo\Zalo.exe"));
     }
 
