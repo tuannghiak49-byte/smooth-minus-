@@ -33,6 +33,18 @@ pub struct CallWin {
     pub exe: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserCall {
+    /// A visible incoming-call dialog was found inside the browser viewport.
+    Ringing,
+    /// A missed-call / call-ended dialog ("Cuộc gọi nhỡ", "Gọi lại", etc.) was found inside the viewport.
+    Ended,
+    /// The browser viewport is visible and unobstructed, with no call modal present.
+    NoModal,
+    /// None of the browser windows are currently visible/unobstructed at their center.
+    Hidden,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Win {
     pub hwnd: isize,
@@ -303,6 +315,127 @@ pub fn active_call() -> Option<CallWin> {
     zalo_fallback
 }
 
+/// Inspect a compact modal dialog centered in a visible browser window (e.g. Facebook/Messenger web call).
+fn probe_browser_modal(h: HWND) -> BrowserCall {
+    thread_local! {
+        static UIA: RefCell<Option<IUIAutomation>> = const { RefCell::new(None) };
+    }
+    let (r, scale) = unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) || IsHungAppWindow(h).as_bool() {
+            return BrowserCall::Hidden;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() || r.right <= r.left || r.bottom <= r.top {
+            return BrowserCall::Hidden;
+        }
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96, 96);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        (r, (dx.max(96) as f32) / 96.0)
+    };
+    let (win_w, win_h) = (r.right - r.left, r.bottom - r.top);
+    let cx = r.left + win_w / 2;
+    let points = [POINT { x: cx, y: r.top + win_h * 35 / 100 }, POINT { x: cx, y: r.top + win_h * 52 / 100 }];
+    let max_w = ((760.0 * scale) as i32).min(win_w * 85 / 100);
+    let max_h = ((680.0 * scale) as i32).min(win_h * 85 / 100);
+    UIA.with_borrow_mut(|slot| {
+        let uia = match slot.as_ref() {
+            Some(u) => u,
+            None => {
+                let Ok(u) = (unsafe { CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }) else {
+                    return BrowserCall::Hidden;
+                };
+                slot.insert(u)
+            }
+        };
+        let Ok(walker) = (unsafe { uia.ControlViewWalker() }) else { return BrowserCall::Hidden };
+        let Ok(cond) = (unsafe { uia.CreateTrueCondition() }) else { return BrowserCall::Hidden };
+        let mut any_visible = false;
+        let mut saw_ringing = false;
+        for pt in points {
+            let hit_root = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
+            if hit_root != h {
+                continue;
+            }
+            any_visible = true;
+            let Ok(mut cur) = (unsafe { uia.ElementFromPoint(pt) }) else { continue };
+            let mut best = cur.clone();
+            let mut best_compact = false;
+            for _ in 0..9 {
+                if let Ok(br) = unsafe { cur.CurrentBoundingRectangle() } {
+                    let (bw, bh) = (br.right - br.left, br.bottom - br.top);
+                    if bw > 0 && bh > 0 {
+                        if bw <= max_w && bh <= max_h {
+                            best = cur.clone();
+                            best_compact = true;
+                        } else if best_compact {
+                            break;
+                        }
+                    }
+                }
+                let Ok(parent) = (unsafe { walker.GetParentElement(&cur) }) else { break };
+                cur = parent;
+            }
+            let mut texts = vec![];
+            if let Ok(name) = unsafe { best.CurrentName() } {
+                let s = name.to_string();
+                let s = s.trim();
+                if !s.is_empty() {
+                    texts.push(s.to_string());
+                }
+            }
+            let found = if best_compact { unsafe { best.FindAll(TreeScope_Descendants, &cond) }.ok() } else { None };
+            if let Some(arr) = found {
+                let len = unsafe { arr.Length().unwrap_or(0) }.clamp(0, 40);
+                for i in 0..len {
+                    let Ok(el) = (unsafe { arr.GetElement(i) }) else { continue };
+                    let Ok(name) = (unsafe { el.CurrentName() }) else { continue };
+                    let s = name.to_string();
+                    let s = s.trim();
+                    if !s.is_empty() && !texts.iter().any(|x| x == s) {
+                        texts.push(s.to_string());
+                    }
+                }
+            }
+            let ended = texts.iter().any(|s| smooth_core::toast::is_call_ended_text(s, "") || s.eq_ignore_ascii_case("gọi lại") || s.eq_ignore_ascii_case("call back"));
+            if ended {
+                return BrowserCall::Ended;
+            }
+            if texts.iter().any(|s| smooth_core::toast::is_call_text(s, "")) {
+                saw_ringing = true;
+            }
+        }
+        if saw_ringing {
+            BrowserCall::Ringing
+        } else if any_visible {
+            BrowserCall::NoModal
+        } else {
+            BrowserCall::Hidden
+        }
+    })
+}
+
+/// Checks visible browser windows for an incoming or ended web-call modal (e.g. Facebook/Messenger).
+pub fn browser_call_state(hwnds: &[isize]) -> BrowserCall {
+    let mut saw_ended = false;
+    let mut saw_no_modal = false;
+    for &h in hwnds {
+        match probe_browser_modal(hwnd(h)) {
+            BrowserCall::Ringing => return BrowserCall::Ringing,
+            BrowserCall::Ended => saw_ended = true,
+            BrowserCall::NoModal => saw_no_modal = true,
+            BrowserCall::Hidden => {}
+        }
+    }
+    if saw_ended {
+        BrowserCall::Ended
+    } else if saw_no_modal {
+        BrowserCall::NoModal
+    } else {
+        BrowserCall::Hidden
+    }
+}
+
 /// The icon a window shows for itself. It may have to answer first, so not for the thread of the interface.
 pub fn icon(h: isize) -> Option<Pixels> {
     let w = hwnd(h);
@@ -345,6 +478,9 @@ pub fn pid(h: HWND) -> u32 {
 }
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
+}
+pub fn visible(h: isize) -> bool {
+    unsafe { IsWindowVisible(hwnd(h)).as_bool() && !cloaked(hwnd(h)) }
 }
 pub fn activate(h: isize) {
     unsafe {
